@@ -294,3 +294,15 @@ def test_scene_load_comes_from_samples_inside_the_scene():
     raw = {"ok": True, "scenes": [{"name": "city", "w0": 101, "w1": 103, "frame_ms": [10.0] * 40}]}
     sc = bench.parse_result(raw)["scenes"][0]
     assert (sc["w0"], sc["w1"]) == (101, 103)
+
+
+def test_apply_is_offered_at_the_top_of_the_result():
+    # Players asked how to put the result into DCS (Discord, 2026-11-24 and 11-28).
+    from dcstune import ui
+    page = (ui.Path(ui.__file__).parent / "ui.html").read_text(encoding="utf-8")
+    top, body = page.index('id="apply-bar"'), page.index('id="report-body"')
+    assert top < body and 'id="apply-top"' in page[top:body] and "Next step:" in page[top:body]
+    assert '$("apply-top").onclick = () => $("apply").click();' in page
+    assert '$("apply-top").textContent = $("apply").textContent;' in page
+    assert '"apply", "apply-top", "undo"' in page                      # disabled while a test runs
+    assert 'scrollIntoView' in page

@@ -24,6 +24,10 @@
   button { font:inherit; padding:10px 18px; border-radius:8px; border:1px solid var(--line);
            background:var(--panel); color:var(--text); cursor:pointer; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#06121c; font-weight:600; }
+  button.big { font-size:17px; padding:13px 26px; }
+  .apply-bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; margin:6px 0 14px; padding:12px 14px;
+               border:2px solid var(--accent); border-radius:10px; }
+  .apply-bar p { margin:0; flex:1 1 260px; }
   button:disabled { opacity:.45; cursor:default; }
   .note { border-left:3px solid var(--accent); padding:8px 12px; background:var(--panel); border-radius:0 8px 8px 0; margin:12px 0; }
   .note.err { border-color:var(--bad); }
@@ -150,6 +154,12 @@
   <div class="hidden" id="result">
     <div class="card">
       <h2>Test result</h2>
+      <!-- Players asked how to put the result into DCS (Discord, 2026-11-24 and 11-28): say it right at the top. -->
+      <div class="apply-bar hidden" id="apply-bar">
+        <button class="primary big" id="apply-top">Apply these settings</button>
+        <p><strong>Next step:</strong> press Apply to put the recommended settings into DCS, then start DCS as usual.
+          Untick anything below you'd rather keep. Your current settings are backed up first, and Undo puts them back.</p>
+      </div>
       <div id="report-body"></div>
       <div class="actions" style="margin-bottom:0">
         <button class="primary" id="apply">Apply these settings</button>
@@ -193,11 +203,14 @@ function showReport(sc) {
   $("result").classList.remove("hidden");
   $("report-body").innerHTML = sc.report_html || "";   // built by the app itself, already escaped
   $("apply").classList.toggle("hidden", !rep.changes || !!rep.applied);
+  $("apply-bar").classList.toggle("hidden", !rep.changes || !!rep.applied);
   const boxes = [...document.querySelectorAll("#report-body input.pick")];
   const label = () => {
     const on = boxes.filter(b => b.checked).length;
     $("apply").textContent = on === boxes.length ? "Apply these settings" : (on === 1 ? "Apply the ticked setting" : "Apply the " + on + " ticked settings");
     $("apply").disabled = RUNNING || on === 0;
+    $("apply-top").textContent = $("apply").textContent;
+    $("apply-top").disabled = $("apply").disabled;
   };
   boxes.forEach(b => b.onchange = label);
   label();
@@ -367,7 +380,7 @@ $("headset-pick").onchange = async () => {
   catch (e) { note(e.message, true); }
 };
 let RUNNING = false;
-function busy(on) { RUNNING = on; ["quick", "full", "heat", "apply", "undo", "open-report", "profile-pick", "mode-box", "hz-pick", "vrgoal-pick", "goal-pick", "scene-plane", "scene-map", "vrtest-pick", "busy-box"].forEach(i => $(i).disabled = on);
+function busy(on) { RUNNING = on; ["quick", "full", "heat", "apply", "apply-top", "undo", "open-report", "profile-pick", "mode-box", "hz-pick", "vrgoal-pick", "goal-pick", "scene-plane", "scene-map", "vrtest-pick", "busy-box"].forEach(i => $(i).disabled = on);
   if (SETUP) ["quick", "full", "heat"].forEach(i => $(i).disabled = true); }
 async function poll() {
   const j = await api("/api/job");
@@ -375,7 +388,11 @@ async function poll() {
   if (j.state === "running") return setTimeout(poll, 1500);
   busy(false);
   if (j.state === "failed") { note(j.error, true); showFailureLog(j.failure_log); }
-  if (j.state === "done") { $("progress").classList.add("hidden"); await refresh(); if (j.heat) showHeat(j.heat); }
+  if (j.state === "done") {
+    $("progress").classList.add("hidden"); await refresh(); if (j.heat) showHeat(j.heat);
+    // A finished test: bring the result and its Apply button into view.
+    if (!j.heat && !$("result").classList.contains("hidden")) $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 function showHeat(h) {
   $("heat-when").textContent = h.created + " · " + h.scene_label + " · " + h.laps.length + " laps";
@@ -435,6 +452,7 @@ $("heat").onclick = async () => {
   catch (e) { note(e.message, true); }
 };
 $("full").onclick = () => start(true);
+$("apply-top").onclick = () => $("apply").click();
 $("apply").onclick = async () => {
   // Changes the player unticked stay as they are (#24).
   const skip = [...document.querySelectorAll("#report-body input.pick")].filter(b => !b.checked).map(b => b.dataset.key);
