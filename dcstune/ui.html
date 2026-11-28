@@ -206,6 +206,15 @@ function showReport(sc) {
   $("apply-bar").classList.toggle("hidden", !rep.changes || !!rep.applied);
   const boxes = [...document.querySelectorAll("#report-body input.pick")];
   const label = () => {
+    // A single recommended change has no tick box (nothing to untick): it is always applied. Before this,
+    // "no boxes" counted as "nothing ticked" and Apply stayed greyed out (beta 26 to 36).
+    if (!boxes.length) {
+      $("apply").textContent = "Apply this setting";
+      $("apply").disabled = RUNNING;
+      $("apply-top").textContent = $("apply").textContent;
+      $("apply-top").disabled = $("apply").disabled;
+      return;
+    }
     const on = boxes.filter(b => b.checked).length;
     $("apply").textContent = on === boxes.length ? "Apply these settings" : (on === 1 ? "Apply the ticked setting" : "Apply the " + on + " ticked settings");
     $("apply").disabled = RUNNING || on === 0;

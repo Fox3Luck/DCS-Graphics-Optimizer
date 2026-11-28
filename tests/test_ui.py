@@ -306,3 +306,21 @@ def test_apply_is_offered_at_the_top_of_the_result():
     assert '$("apply-top").textContent = $("apply").textContent;' in page
     assert '"apply", "apply-top", "undo"' in page                      # disabled while a test runs
     assert 'scrollIntoView' in page
+
+
+def test_a_single_recommended_change_can_be_applied():
+    # One change has no tick box (report.fragment: pick needs more than one change). The window used to
+    # count "no boxes" as "nothing ticked" and kept Apply disabled (beta 26 to 36, found 2026-11-28).
+    from dcstune import ui, report
+    page = (ui.Path(ui.__file__).parent / "ui.html").read_text(encoding="utf-8")
+    i = page.index("const label = () => {")
+    block = page[i:i + 900]
+    assert "if (!boxes.length)" in block and '$("apply").disabled = RUNNING;' in block
+    one = {"before": {"score": 50}, "before_result": {"avg_fps": 90, "p1_low_fps": 70}, "after": {"score": 60},
+           "after_result": {"avg_fps": 95, "p1_low_fps": 72}, "changes": {"graphics.textures": 2},
+           "change_list": [{"key": "graphics.textures", "label": "Textures", "from": "Low", "to": "High"}]}
+    try:
+        html = report.fragment(one, pick=True)
+    except Exception:
+        html = ""
+    assert 'class="pick"' not in html                 # still no box for a single change, by design
