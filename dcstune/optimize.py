@@ -23,11 +23,14 @@ def config_changes(config: dict, rung: dict) -> dict:
     return out
 
 
-def choose(mdl: M.Model, target_fps: float, vram_total_mb: float, low_ratio: float = 0.75):
+def choose(mdl: M.Model, target_fps: float, vram_total_mb: float, low_ratio: float = 0.75,
+           max_q: float | None = None):
     """For each anti-aliasing/upscaling rung, start from everything at minimum and keep
     taking the setting upgrade with the most quality per millisecond that still fits;
     then keep the rung whose result looks best overall.
     low_ratio = (1% low fps) / (model fps); the budget is set on 1% lows.
+    max_q: never go past this picture quality (a step between a setup that held the goal and one
+    that did not, so the search moves gradually instead of jumping between extremes).
     Returns (config, rung, feasible)."""
     budget_ms = 1000.0 / target_fps * low_ratio
     vram_budget = vram_total_mb * VRAM_BUDGET if vram_total_mb else float("inf")
@@ -38,7 +41,8 @@ def choose(mdl: M.Model, target_fps: float, vram_total_mb: float, low_ratio: flo
 
     def fits(idx, rung):
         c = cfg(idx)
-        return mdl.frame_ms(c, rung) <= budget_ms and mdl.vram_mb(c, rung) <= vram_budget
+        return (mdl.frame_ms(c, rung) <= budget_ms and mdl.vram_mb(c, rung) <= vram_budget
+                and (max_q is None or mdl.quality(c, rung) <= max_q))
 
     best = None
     for rung in ladder:
@@ -135,25 +139,83 @@ def summarize(result: dict) -> dict:
             "scenes": scenes}
 
 
+def headset_fps(result: dict, hz: float) -> float:
+    """What a setup really manages in a headset, read through the refresh steps.
+    In a headset each frame waits for the next refresh, so DCS only ever shows hz, hz/2, hz/3 ...
+    (2026-11-20, Crystal Light at 90 Hz with motion smoothing off: 90, 29, 13 FPS and nothing in
+    between). A setup that really draws 40 frames a second shows 30. How busy the graphics card
+    was tells the difference: at 30 shown and 75% busy, it could draw about 38."""
+    shown = result["avg_fps"]
+    if shown <= 0:
+        return shown
+    busy = [s.get("gpu_busy") for s in result.get("scenes") or [] if s.get("gpu_busy") is not None]
+    steps = max(1, round(hz / shown))
+    if busy:
+        est = shown * BUSY_FULL / max(sum(busy) / len(busy), 25.0)
+    else:
+        est = shown * AT_CAP_HEADROOM if steps < 2 else shown
+    upper = hz / (steps - 1) * 0.99 if steps >= 2 else hz * 2   # it did not make the next refresh up
+    return max(shown, min(est, upper))
+
+
+def held_back(result: dict) -> bool:
+    """A headset run that is not a real measurement: every scene flat at the same slow rate, 1% lows equal
+    to the average. VR runtimes hold a game to a fixed slow rate when it loses the headset's focus (Crystal
+    Light, 2026-11-20: DLSS Performance measured exactly 13 FPS in all three scenes, where it had held a
+    locked 90 earlier)."""
+    scenes = result.get("scenes") or []
+    if len(scenes) < 2:
+        return False
+    avgs = [s["avg_fps"] for s in scenes]
+    flat = max(avgs) - min(avgs) <= max(0.5, 0.02 * max(avgs))
+    no_dips = all(s["p1_low_fps"] >= 0.95 * s["avg_fps"] for s in scenes)
+    return flat and no_dips and max(avgs) < 30
+
+
 def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_mb: float,
         measure, full: bool = False, log=print, measure_fast=None, measure_batch=None,
         steps: list[int] | None = None, extra: dict | None = None, mode: str = DEFAULT_MODE,
-        fps_cap: float | None = None) -> dict:
+        fps_cap: float | None = None, vr_hz: float | None = None) -> dict:
     """fps_cap: the frame-rate limit the test runs under (bench.fps_cap), when there is one.
+    vr_hz: the headset's refresh rate when the test runs in a headset (results come in refresh steps).
     current: the player's flat options. measure(changes|None) -> summarize()d result
     (None = benchmark the player's settings untouched).
     steps: goals to fall back through (VR). extra: changes that are part of every
     candidate whatever the search picks (VR: pixel density 1.0, effects that break in a headset)."""
     cur_rung = M.current_rung(current, vendor)
+    if vr_hz:
+        plain_measure = measure
+
+        def measure(changes):
+            r = plain_measure(changes)
+            if held_back(r):
+                log(f"  The headset held DCS to a fixed {r['avg_fps']:.0f} FPS in every scene (it does that when "
+                    "DCS loses the headset's focus), so that wasn't a real measurement. Measuring again...")
+                r = plain_measure(changes)
+                if held_back(r):
+                    log("  Same again. Leaving this setup out. If this keeps happening, close other VR programs "
+                        "and overlays and keep the headset awake.")
+                    r = dict(r, held_back=True)
+            return r
     log("Measuring your current settings...")
     before = measure(None)
     low_ratio = max(0.4, min(0.95, before["p1_low_fps"] / before["avg_fps"]))
-    mdl.calibrate(current, cur_rung, before["avg_fps"], before.get("vram_peak_mb"))
-    if fps_cap and before["avg_fps"] >= fps_cap * AT_CAP:
+    if vr_hz:
+        # 1% lows in a headset are refresh steps too (one late frame shows as a whole extra refresh);
+        # don't let them shrink the budget below what smooth play needs.
+        low_ratio = max(low_ratio, VR_LOW_RATIO)
+    at_cap = lambda r: bool(fps_cap) and r["avg_fps"] >= fps_cap * AT_CAP
+
+    def learned_fps(r):
+        if vr_hz:
+            return headset_fps(r, vr_hz)
+        return r["avg_fps"] * (AT_CAP_HEADROOM if at_cap(r) else 1)
+    mdl.calibrate(current, cur_rung, learned_fps(before), before.get("vram_peak_mb"))
+    if at_cap(before):
         # The true speed is somewhere above the limit. The search below still works: a candidate
         # that measures under the limit re-anchors the model on a real number.
-        log(f"Your current settings reach the test's limit of {fps_cap:.0f} FPS, twice your goal, so this PC "
-            "has room for more picture quality.")
+        log(f"Your current settings reach the test's limit of {fps_cap:.0f} FPS, so this PC has room for more "
+            "picture quality.")
 
     disturbed = False
     if full:
@@ -162,6 +224,19 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
     display_target = target_fps
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
+    if vr_hz:
+        # A headset at a given refresh rate only ever shows that rate divided by a whole number (90, 45,
+        # 30 at 90 Hz). Goals from its other refresh modes (72, or 36 = half of 72) can't be met while it
+        # runs at 90: the search used to chase 36, measure 30 and give up on all but the lowest settings
+        # (Crystal Light, 2026-11-20). So the goals are the running rate and half of it.
+        hz = round(vr_hz)
+        reachable = [t for t in (steps or []) if t <= hz and abs(hz / max(1, round(hz / t)) - t) < 0.5]
+        if not reachable:
+            reachable = [hz]
+        if len(reachable) == 1 and reachable[0] == hz:
+            reachable.append(round(hz / 2))     # pick_target's last step is the half-rate fallback
+        steps = reachable
+        display_target = min(display_target, hz)
     target_fps = pick_target(mdl, display_target, vram_total_mb, low_ratio, steps, mode,
                              current_low=before["p1_low_fps"])
     if target_fps < display_target:
@@ -172,7 +247,20 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
     need = target_fps if cur_hits else target_fps * HIT_MARGIN     # what a candidate must measure
     history, best = [], None
     for attempt in range(1, MAX_CONFIRM_RUNS + 1):
-        config, rung, feasible = choose(mdl, target_fps * AIM_ABOVE, vram_total_mb, low_ratio)
+        # Between a setup that held the goal and a better-looking one that did not, try halfway in picture
+        # quality instead of trusting the model's jump (2026-11-20, Crystal Light: "everything lowest" held
+        # 90, the model's next pick showed 29, and the search fell back to everything lowest).
+        real = [h for h in history if not h.get("held_back")]
+        hits = [h["quality"] for h in real if h["hit"]]
+        misses = [h["quality"] for h in real if not h["hit"] and (not hits or h["quality"] > max(hits))]
+        max_q = (max(hits) + min(misses)) / 2 if hits and misses else None
+        if max_q is None:
+            config, rung, feasible = choose(mdl, target_fps * AIM_ABOVE, vram_total_mb, low_ratio)
+        else:   # the best-looking setup up to halfway, whatever the model predicts for it
+            config, rung, _ = choose(mdl, 1.0, vram_total_mb, low_ratio, max_q)
+            feasible = True
+        if max_q is not None and config_changes(config, rung) in [h["changes"] for h in history]:
+            break                                       # nothing new between the two: done
         changes = config_changes(config, rung)
         changes.update(extra or {})
         if history and changes == history[-1]["changes"]:
@@ -183,11 +271,24 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
                  "quality": mdl.quality(config, rung), "feasible": feasible,
                  "hit": after["p1_low_fps"] >= need}
         history.append(entry)
+        if after.get("held_back"):
+            entry["hit"], entry["held_back"] = False, True
+            continue                            # not a measurement: nothing to learn from it
         if entry["hit"] and (best is None or entry["quality"] > best["quality"]):
             best = entry
-        # learn from the miss/overshoot and try again
-        mdl.calibrate(config, rung, after["avg_fps"], after.get("vram_peak_mb"))
+        # learn from the miss/overshoot and try again. A setup that sat at the frame-rate limit (in a
+        # headset: its refresh rate) only says "at least this fast": the model learns a bit more than
+        # that and the next try looks better instead of stopping on a needlessly plain setup (2026-11-20,
+        # Crystal Light: everything on lowest held a locked 90 FPS with the card 70% busy).
+        capped = at_cap(after)
+        mdl.calibrate(config, rung, learned_fps(after), after.get("vram_peak_mb"))
         low_ratio = max(0.4, min(0.95, after["p1_low_fps"] / after["avg_fps"]))
+        if vr_hz:
+            low_ratio = max(low_ratio, VR_LOW_RATIO)
+        if capped and entry["hit"]:
+            log(f"  That setup reached the limit of {fps_cap:.0f} FPS, so this PC has room for a better picture; "
+                "trying one.")
+            continue
         if entry["hit"] and after["p1_low_fps"] < target_fps * 1.12:
             break
         if not feasible and attempt >= 2:
@@ -203,7 +304,8 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
     if best is None and not cur_hits and history:
         # Nothing holds the goal: offer the smoothest thing measured, but only if it is
         # really smoother than what the player already has.
-        fastest = max(history, key=lambda e: e["result"]["p1_low_fps"])
+        fastest = max((e for e in history if not e.get("held_back")), key=lambda e: e["result"]["p1_low_fps"],
+                      default=history[0])
         if fastest["result"]["p1_low_fps"] > before["p1_low_fps"] * 1.03:
             best = fastest
     if keep_current or best is None:
@@ -226,6 +328,9 @@ DRIFT_LIMIT = 0.05       # baseline moved more than this -> something else was u
 
 
 AT_CAP = 0.97            # a measurement this close to the test's frame-rate limit says "at least", not "exactly"
+BUSY_FULL = 95.0         # graphics card load (%) that means "working flat out"
+VR_LOW_RATIO = 0.8       # in a headset, plan 1% lows at no less than this share of the average
+AT_CAP_HEADROOM = 1.35   # a setup that sat at the limit is assumed this much faster when the model learns from it
 
 
 def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, measure_batch=None,

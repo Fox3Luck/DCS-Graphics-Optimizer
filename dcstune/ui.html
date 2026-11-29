@@ -58,6 +58,10 @@
       style="font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:2px 6px;margin-left:6px">
       <option value="">On the monitor (VR settings left alone)</option>
       <option value="1">In the headset (new, still being tested)</option></select></p>
+  <!-- Joe, 2026-11-29: release the new headset search with a clear request for VR testing. -->
+  <p class="note hidden" id="vrtest-ask"><strong>VR testers wanted.</strong> The headset test is new and has only been tried
+    on a few headsets. If you run it, please tell us how it went, as text, in the Discord channel or on GitHub: your
+    headset, graphics card, the before and after numbers, and how it felt in the air.</p>
   <p class="sub hidden" id="vrgoal-line">Frame rate to aim for in the headset:
     <select id="vrgoal-pick" title="Full rate is your headset's refresh rate. If you fly with motion smoothing (SSW, ASW, motion reprojection), pick half rate; add room to spare for busy maps and multiplayer."
       style="font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:2px 6px;margin-left:6px"></select></p>
@@ -339,6 +343,7 @@ function showGoals(sc) {
   $("busy-hint").textContent = s && s.busy ? "Shows your frame rate with more on screen. It is not expected to change the recommendations." : "";
   $("vrtest-line").classList.toggle("hidden", !sc.vr_choice);
   if (sc.vr_choice) $("vrtest-pick").value = sc.vr_tested ? "1" : "";
+  $("vrtest-ask").classList.toggle("hidden", !(sc.vr_choice && sc.vr_tested));
   const vg = $("vrgoal-pick"), showVg = !!(h && h.goal_choices);
   $("vrgoal-line").classList.toggle("hidden", !showVg);
   if (showVg) {

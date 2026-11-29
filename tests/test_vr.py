@@ -226,6 +226,15 @@ def test_experimental_vr_test_measures_in_the_headset_and_recommends_vr_changes(
     monkeypatch.setenv("DCSTUNE_VR_BENCH", "1")
     eng = _engine(tmp_path, monkeypatch, **{"VR.pixel_density": 1.3})
     assert eng.scorecard()["vr_tested"]
+    # In a headset DCS never runs faster than the refresh rate (90 Hz here), and at pixel density 1.3
+    # this PC does not hold it: the stand-in PC behaves like that.
+    real = _FakeBench.measure
+    def in_headset(self, changes):
+        r = real(self, changes)
+        fps = min(90.0, r["avg_fps"] * 0.7)
+        return dict(r, avg_fps=fps, p1_low_fps=min(r["p1_low_fps"] * 0.7, fps))
+    monkeypatch.setattr(_FakeBench, "measure", in_headset)
+    monkeypatch.setattr(_FakeBench, "measure_fast", in_headset)
     rep = eng.optimize(False, lambda *_: None)
     assert _FakeBench.made[-1].vr and rep["vr"] and not rep["vr_skipped"]
     assert rep["before"]["vr"] and rep["target_fps"] in (90, 72, 36)
@@ -714,3 +723,13 @@ def test_pimax_home_check_reads_the_full_program_name(monkeypatch):
     monkeypatch.setattr(bench.winproc, "run", fake_run)
     assert bench.pimax_home_running() is True
     assert "/FO" in seen["args"] and "CSV" in seen["args"]
+
+
+def test_headset_test_asks_vr_players_for_results():
+    # Joe, 2026-11-29: release the headset search marked as needing VR testing.
+    from dcstune import report, ui
+    page = (ui.Path(ui.__file__).parent / "ui.html").read_text(encoding="utf-8")
+    assert 'id="vrtest-ask"' in page and "VR testers wanted" in page
+    assert '$("vrtest-ask").classList.toggle("hidden", !(sc.vr_choice && sc.vr_tested));' in page
+    html = report.fragment({"vr": True, "before": None})
+    assert "headset test is new" in html and "as text" in html

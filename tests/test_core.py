@@ -867,3 +867,98 @@ def test_not_found_message_says_how_to_create_the_settings():
     with _p.raises(sysinfo.SetupNeeded) as e:
         sysinfo.pick_profile({"profiles": []})
     assert "searching your drives" in str(e.value) and "press OK" in str(e.value) and "Browse" in str(e.value)
+
+
+def test_a_headset_capped_result_leads_to_a_better_picture_not_the_floor():
+    # 2026-11-20, Crystal Light at 90 Hz: one starved first reading, then "everything lowest" held a
+    # locked 90 FPS with the card 70% busy and the search stopped there. Results at the limit are
+    # "at least": the search must try a better-looking setup that still holds the goal.
+    cur = _current()
+    pc = FakePC(cur, 160, 140)
+    logs = []
+    starved = {"first": True}
+    def measure(changes):
+        r = _capped(pc, 90)(changes)
+        if changes is None and starved["first"]:      # the first reading was starved of video memory
+            starved["first"] = False
+            return dict(r, avg_fps=20.0, p1_low_fps=8.0)
+        return r
+    out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 45, 16376, measure, log=logs.append, fps_cap=90)
+    rec = out["recommended"]
+    assert rec and out["target_reached"]
+    assert any("room for a better picture" in l for l in logs)
+    qualities = [h["quality"] for h in out["history"]]
+    assert len(qualities) >= 2 and max(qualities) > qualities[0]          # it climbed back up
+    assert rec["quality"] == max(h["quality"] for h in out["history"] if h["hit"])
+    assert rec["result"]["p1_low_fps"] >= 45 * optimize.HIT_MARGIN
+
+
+def _headset(pc, hz=90, low_ratio=0.85):
+    """A PC measured in a headset with motion smoothing off: every frame waits for the next refresh,
+    so only hz, hz/2, hz/3 ... are ever shown, and the card is busy for the share it really works."""
+    import math
+    def measure(changes):
+        r = pc.measure(changes)
+        true = r["avg_fps"]
+        shown = hz / max(1, math.ceil(hz / true - 1e-9))
+        low_true = true * low_ratio
+        low = hz / max(1, math.ceil(hz / low_true - 1e-9))
+        busy = round(min(99.0, 99.0 * shown / true))
+        return dict(r, avg_fps=shown, p1_low_fps=min(low, shown),
+                    scenes=[{"name": "city", "avg_fps": shown, "p1_low_fps": low, "gpu_busy": busy}])
+    return measure
+
+
+def test_headset_reading_through_refresh_steps():
+    r = lambda shown, busy: {"avg_fps": shown, "scenes": [{"gpu_busy": busy}]}
+    assert optimize.headset_fps(r(30.0, 75), 90) == pytest.approx(38.0, abs=0.5)    # could draw ~38, showed 30
+    assert optimize.headset_fps(r(30.0, 40), 90) < 45                                 # never past the next step up
+    assert optimize.headset_fps(r(30.0, 99), 90) == 30.0                              # flat out: what it showed
+    assert optimize.headset_fps(r(90.0, 70), 90) == pytest.approx(122, abs=1)         # at the refresh rate, 70% busy
+    assert optimize.headset_fps({"avg_fps": 90.0, "scenes": []}, 90) == pytest.approx(90 * optimize.AT_CAP_HEADROOM)
+
+
+@pytest.mark.parametrize("gpu,cpu", [(78, 100), (110, 120), (60, 90)])
+
+
+def test_headset_search_finds_the_middle_not_the_floor(gpu, cpu):
+    # 2026-11-20, Crystal Light: shown frame rates jump 90 -> 29 -> 13 and the search swung between
+    # "everything lowest" and much heavier setups. Reading through the steps it must land in between.
+    cur = _current()
+    pc = FakePC(cur, gpu, cpu, w=4600, h=2400)
+    measure = _headset(pc)
+    out = optimize.run(M.Model(78, 100, 4600, 2400), cur, "nvidia", 45, 16376, measure,
+                       log=lambda *_: None, fps_cap=90, vr_hz=90)
+    floor_cfg, floor_rung, _ = optimize.choose(M.Model(78, 100, 4600, 2400), 10_000, 16376)
+    floor_q = M.Model(78, 100, 4600, 2400).quality(floor_cfg, floor_rung)
+    rec = out["recommended"]
+    if rec:
+        true = pc.truth.fps(dict(cur, **rec["changes"]), M.current_rung(dict(cur, **rec["changes"]), "nvidia"))
+        assert true * 0.85 >= 45 * optimize.HIT_MARGIN * 0.9           # it really holds about the goal
+        assert rec["quality"] > floor_q                               # and is not "everything lowest"
+    assert len(out["history"]) <= optimize.MAX_CONFIRM_RUNS
+
+
+def test_a_headset_run_held_to_a_flat_rate_is_measured_again_and_never_learned_from():
+    # Crystal Light, 2026-11-20: DLSS Performance measured exactly 13 FPS in every scene (the runtime held
+    # DCS back), right after the same setup had held a locked 90.
+    flat = {"avg_fps": 13.0, "p1_low_fps": 13.0, "scenes": [{"avg_fps": 13.0, "p1_low_fps": 12.9}] * 3}
+    real = {"avg_fps": 29.0, "p1_low_fps": 11.0, "scenes": [{"avg_fps": 30.8, "p1_low_fps": 15.0},
+                                                            {"avg_fps": 29.9, "p1_low_fps": 12.9},
+                                                            {"avg_fps": 25.9, "p1_low_fps": 11.2}]}
+    assert optimize.held_back(flat) and not optimize.held_back(real)
+    assert not optimize.held_back({"scenes": [{"avg_fps": 90.0, "p1_low_fps": 89.0}] * 3})       # locked at refresh is real
+    cur = _current()
+    pc = FakePC(cur, 40, 140, w=4600, h=2400)
+    measure = _headset(pc)
+    calls, logs = {"n": 0}, []
+    def flaky(changes):
+        calls["n"] += 1
+        if calls["n"] in (3, 4):                     # the second candidate is held back twice in a row
+            return dict(flat)
+        return measure(changes)
+    out = optimize.run(M.Model(78, 100, 4600, 2400), cur, "nvidia", 90, 16376, flaky, log=logs.append,
+                       fps_cap=90, vr_hz=90)
+    assert any("wasn't a real measurement" in l for l in logs) and any("Leaving this setup out" in l for l in logs)
+    assert not (out["recommended"] or {}).get("held_back")
+    assert all(not h.get("held_back") or not h["hit"] for h in out["history"])

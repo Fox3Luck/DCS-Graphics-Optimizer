@@ -165,7 +165,9 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
                  'numbers below are monitor numbers, and no VR setting is changed. DCS uses the same graphics '
                  'settings in the headset, so applying these can make VR slower; the tool asks before it does.</p>')
     if rep.get("vr"):
-        h.append('<p class="note">Measured in the VR headset.</p>')
+        h.append('<p class="note">Measured in the VR headset. The headset test is new and still being tried on '
+                 'different headsets: please tell us how it went, as text, in the Discord channel or on GitHub '
+                 '(your headset, graphics card, these numbers, and how it felt in the air).</p>')
     if rep.get("disturbed"):
         h.append('<p class="note err">Another program was using the PC during part of this test, so some '
                  'measurements were discarded. For the most accurate result, close other programs and run it again.</p>')

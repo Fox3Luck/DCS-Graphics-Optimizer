@@ -361,7 +361,10 @@ class Engine:
             out = optimize.run(mdl, flat, vendor, goal,
                                gpu.get("vram_mb") or 0, b.measure, full=full, log=log,
                                measure_fast=b.measure_fast, measure_batch=b.measure_batch,
-                               steps=st and st["steps"], extra=extra, mode=mode, fps_cap=cap)
+                               steps=st and st["steps"], extra=extra, mode=mode,
+                               # in the headset DCS cannot run faster than the headset's refresh rate
+                               fps_cap=min(cap, st["hz"]) if st and st.get("hz") else cap,
+                               vr_hz=st["hz"] if st and st.get("hz") else None)
             launches, other_vram = b.runs, b.other_vram_mb
             headset_vram = getattr(b, "headset_vram_mb", 0.0)
             pimax_closed = getattr(b, "pimax_closed", False)
