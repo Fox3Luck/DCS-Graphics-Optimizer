@@ -105,7 +105,7 @@ def test_restart_through_explorer_happens_once(tmp_path, monkeypatch):
     started = []
     monkeypatch.setattr(winproc.subprocess, "Popen", lambda args: started.append(args))
     assert winproc.restart_through_explorer() is True
-    assert started[0][0] == "explorer.exe"
+    assert started[0][0].lower().endswith("\\windows\\explorer.exe") or started[0][0].lower().endswith("windows/explorer.exe")   # full path, never a bare name (red-team 2026-11-30)
     assert winproc.restart_through_explorer() is False       # just restarted and still on: no loop
     assert len(started) == 1
 

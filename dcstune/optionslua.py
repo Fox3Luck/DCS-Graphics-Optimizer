@@ -119,7 +119,10 @@ class Options:
             m = _ENTRY_RE.match(self._lines[i])
             self._lines[i] = f"{m.group(1)}{text}{m.group(4)}{m.group(5)}"
             return
-        # New key: insert in DCS's sorted position, copying the file's line ending.
+        # New key: insert in DCS's sorted position, copying the file's line ending. Only plain names:
+        # options.lua is executed as Lua, so a key must never carry quotes or code (red-team review 2026-11-30).
+        if not re.fullmatch(r"[A-Za-z0-9_]+", key):
+            raise ValueError(f"refusing to write an unusual setting name: {key!r}")
         start, end = self._bounds[section]
         eol = "\r\n" if self._lines[start].endswith("\r\n") else "\n"
         pos = end
@@ -149,12 +152,22 @@ def sha256(path) -> str:
 
 
 def atomic_write(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".dcstune-tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    # A fresh, exclusively created temp file every time: a fixed name could be pre-planted as a link to
+    # another file, which open(..., "wb") would then overwrite (red-team review 2026-11-30).
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".dcstune-tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def backup(options_path) -> Path:
@@ -258,6 +271,10 @@ def recover(options_path, keep_player_edits: bool = False) -> str | bool:
     if not journal.exists():
         return False
     info = json.loads(journal.read_text())
+    # Only ever our own saved-original file: a tampered journal must not point at options.lua itself or
+    # any other file in Config (red-team review 2026-11-30).
+    if info.get("original") != path.name + ".dcstune-original":
+        raise RuntimeError("the test journal names an unexpected file; not restoring from it")
     saved = path.with_name(info["original"])
     outcome = "restored"
     if saved.exists():

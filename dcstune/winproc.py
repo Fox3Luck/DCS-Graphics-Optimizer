@@ -65,7 +65,7 @@ def restart_through_explorer() -> bool:
         pass
     try:
         RESTART_MARK.write_text(str(os.getpid()))
-        popen(["explorer.exe", sys.executable])
+        popen([os.path.join(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows", "explorer.exe"), sys.executable])
     except OSError:
         return False
     return True

@@ -157,6 +157,23 @@ end
 -- Apply a trial's graphics options from inside DCS; they take effect when the next
 -- mission starts. The hook's Lua state offers 'optionsEditor' (the interface mods such
 -- as SRS use); 'Options.Data' is the options screen's own module and is the fallback.
+-- Red-team review 2026-11-30: once armed, never act on a mission that is not ours (another add-on's
+-- mission, or anything the player starts). Stand down without touching settings or closing DCS.
+local function disarm(reason)
+  if state.finished then return end
+  state.finished = true
+  writeResult(false, reason)
+  L("stood down: " .. tostring(reason))
+end
+
+local function missionIsOurs()
+  local ok, fn = pcall(function() return DCS.getMissionFilename() end)
+  if not ok or type(fn) ~= "string" or fn == "" then return nil end      -- unknown: cannot tell
+  local want = tostring(D.mission):lower():gsub("/", "\\"):match("([^\\]+)$")
+  local got = fn:lower():gsub("/", "\\"):match("([^\\]+)$")
+  return got == want
+end
+
 local function keysOf(t)
   if type(t) ~= "table" then return type(t) end
   local k = {}
@@ -230,6 +247,7 @@ local function tryHost()
   scfg["password"]       = D.password           -- 128 random bits from the optimizer, new for every start
   scfg["maxPlayers"]     = 1
   scfg["require_pure_clients"] = false
+  state.hosting = true                -- our own mission may start inside this call
   local ok, ret = pcall(function() return net.start_server(scfg) end)
   L("net.start_server ok=" .. tostring(ok) .. " ret=" .. tostring(ret) .. " try=" .. state.host_tries)
   if not ok then state.hosted = true; finish(false, "start_server failed"); return end
@@ -430,6 +448,13 @@ end
 local h = {}
 
 function h.onSimulationStart()
+  if state.finished then return end
+  if not (state.hosted or state.hosting) or missionIsOurs() == false then
+    -- A mission started that this test did not host (another add-on hosting its own, or the player).
+    disarm("another mission was started in DCS (" .. tostring(pcall(DCS.getMissionFilename) and DCS.getMissionFilename() or "?")
+           .. "); another add-on or script may be running its own test")
+    return
+  end
   state.running = true
   L("simulation started")
 end

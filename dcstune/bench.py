@@ -132,11 +132,21 @@ def parse_result(raw: dict) -> dict:
     return {"scenes": scenes, "clock": raw.get("clock"), "tag": raw.get("tag")}
 
 
-def _taskkill_dcs() -> None:
+def _close_dcs_started(exe, since: float) -> int:
+    """Close only a DCS.exe from this install that started after `since` (the one this test started,
+    or the one Steam started for it). Never every DCS.exe on the PC (red-team review 2026-11-30)."""
+    ps = ("$t=[DateTime]::FromFileTimeUtc([Int64]$env:DCSTUNE_SINCE).ToLocalTime(); $n=0; "
+          "Get-Process DCS -ErrorAction SilentlyContinue | Where-Object { $_.Path -and "
+          "($_.Path -ieq $env:DCSTUNE_EXE) -and $_.StartTime -ge $t } | ForEach-Object { "
+          "Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $n++ }; $n")
+    filetime = int((since + 11644473600) * 10_000_000) - 50_000_000       # 5 s of slack for clock rounding
     try:
-        winproc.run(["taskkill", "/IM", "DCS.exe", "/F"], capture_output=True, creationflags=NO_WINDOW)
-    except FileNotFoundError:
-        pass
+        out = winproc.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                          errors="replace", creationflags=NO_WINDOW, timeout=30,
+                          env=dict(os.environ, DCSTUNE_EXE=str(exe), DCSTUNE_SINCE=str(filetime))).stdout
+        return int((out or "0").strip().splitlines()[-1] or 0)
+    except Exception:
+        return 0
 
 
 NEEDS_ADMIN = ("Windows only starts your DCS as administrator, and the optimizer was started normally, so it "
@@ -670,6 +680,12 @@ class Bench:
                 proc.wait(timeout=30)
             except Exception:
                 pass
+        # A DCS that Steam started for this test still holds the trial settings and would save them over the
+        # restored file when it exits (red-team review 2026-11-30): close that one too, and only that one.
+        launched = getattr(self, "_session_started", None)
+        if launched and dcs_running() and _close_dcs_started(self.exe, launched):
+            self.log("Closed the DCS that Steam started for this test.")
+            time.sleep(3)
         self.cleanup()
 
     def cleanup(self):
@@ -820,7 +836,7 @@ class Bench:
                 done_at = done_at or time.time()
                 if time.time() - done_at > EXIT_GRACE_SEC:         # finished but did not close: close it
                     self.log("  The benchmark finished but DCS did not close by itself; closing it.")
-                    _taskkill_dcs()
+                    _close_dcs_started(self.exe, getattr(self, "_session_started", None) or self._launched_at)
                     time.sleep(5)
                     return True
             elif time.time() > deadline and not self._still_working(deadline):
@@ -974,6 +990,8 @@ class Bench:
                                  "sign in (tick \"Remember me\"), then try again.")
             popen_extra = {"env": steam_launch_env()}
         started = time.time()
+        if not getattr(self, "_session_started", None):
+            self._session_started = started      # the first DCS start of this test session
         for attempt in (1, 2):
             if attempt == 2:
                 self.log("  DCS closed straight away; waiting a moment and starting it again...")

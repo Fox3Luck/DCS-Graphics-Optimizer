@@ -962,3 +962,32 @@ def test_a_headset_run_held_to_a_flat_rate_is_measured_again_and_never_learned_f
     assert any("wasn't a real measurement" in l for l in logs) and any("Leaving this setup out" in l for l in logs)
     assert not (out["recommended"] or {}).get("held_back")
     assert all(not h.get("held_back") or not h["hit"] for h in out["history"])
+
+
+def test_red_team_fixes_2026_11_30(tmp_path):
+    """Beta 39: the six High findings of the pre-1.0 red-team review."""
+    import json as _json
+    from dcstune import optionslua as O, bench, winproc
+    # recover() only restores from our own saved-original file
+    opts = tmp_path / "options.lua"; opts.write_text("options = {}\n")
+    (tmp_path / O.JOURNAL_NAME).write_text(_json.dumps({"original": "options.lua", "sha256": "x", "tried": {}}))
+    import pytest as _p
+    with _p.raises(RuntimeError):
+        O.recover(opts)
+    assert opts.exists()
+    # atomic_write uses a fresh temp file and leaves none behind
+    O.atomic_write(tmp_path / "a.txt", b"hello")
+    assert (tmp_path / "a.txt").read_bytes() == b"hello"
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".dcstune-tmp")]
+    # new keys must be plain names
+    src = 'options = {\n\t["graphics"] = {\n\t\t["a"] = 1,\n\t},\n}\n'
+    o = O.Options(src)
+    with _p.raises(ValueError):
+        o.update({'graphics.x"]=1; os.execute("x") --': 1})
+    o.update({"graphics.zz_new": 2})
+    # only the DCS this test started is closed; the hook stands down on a foreign mission
+    import inspect
+    assert "_taskkill_dcs" not in inspect.getsource(bench) and "_close_dcs_started" in inspect.getsource(bench)
+    hook = (bench.HOOK_SRC).read_text()
+    assert "missionIsOurs" in hook and "local function disarm" in hook and "state.hosting = true" in hook
+    assert "explorer.exe\", sys.executable" not in inspect.getsource(winproc)
