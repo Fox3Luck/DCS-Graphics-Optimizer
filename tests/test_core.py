@@ -987,33 +987,61 @@ def test_red_team_fixes_2026_11_30(tmp_path):
     o.update({"graphics.zz_new": 2})
     # only the DCS this test started is closed; the hook stands down on a foreign mission
     import inspect
-    assert "_taskkill_dcs" not in inspect.getsource(bench) and "_close_dcs_started" in inspect.getsource(bench)
+    assert "_taskkill_dcs" not in inspect.getsource(bench) and "_kill_pids" in inspect.getsource(bench)
     hook = (bench.HOOK_SRC).read_text()
     assert "missionIsOurs" in hook and "local function disarm" in hook and "state.hosting = true" in hook
     assert "explorer.exe\", sys.executable" not in inspect.getsource(winproc)
 
 
 def test_settings_wait_for_the_dcs_this_test_started(tmp_path, monkeypatch):
-    """Red-team re-review 2026-12-01: if a DCS this test started (for example one Steam started) is still
-    open, putting the settings back now would be undone when it exits. Leave the test open instead; the
-    next start of the optimizer puts them back."""
+    """Red-team re-reviews 2026-12-01: never put the settings back while a DCS this test started (or Steam
+    started for it) is open, never on a guess when Windows can't be asked, and never close any other DCS."""
     import threading, time as _t
     from dcstune import bench
     b = bench.Bench.__new__(bench.Bench)
     b._cleaned = b._stopped = False
-    b._session_started, b.exe = _t.time() - 100, tmp_path / "DCS.exe"
+    b._session_started, b._pids_before = _t.time() - 100, {111}       # the player's own DCS was already open
+    b._followed_pids = {222}                                           # the one Steam started for the test
     b._lock = threading.RLock()
-    monkeypatch.setattr(bench.Bench, "_state_lock", lambda self: self._lock, raising=False)
-    logs, ended = [], []
+    logs, ended, killed = [], [], []
     b.log = logs.append
     b._cleanup = lambda: ended.append(1)
     monkeypatch.setattr(bench, "dcs_running", lambda: True)
-    monkeypatch.setattr(bench, "_close_dcs_started", lambda exe, since, stop=True: 1)
     monkeypatch.setattr(bench.time, "sleep", lambda s: None)
     clock = iter(range(0, 10_000, 30))
-    monkeypatch.setattr(bench.time, "time", lambda: _t.mktime(_t.localtime()) + next(clock))
+    monkeypatch.setattr(bench.time, "time", lambda: 1_000_000 + next(clock))
+    live = {"pids": {111, 222}}
+    monkeypatch.setattr(bench, "dcs_pids", lambda: live["pids"])
+    monkeypatch.setattr(bench.winproc, "run", lambda args, **k: killed.append(args[2]))
+    assert bench._kill_pids(b._ours()) == 1 and killed == ["222"]       # only ours, never the player's 111
     b.cleanup()
-    assert not ended and "not put back yet" in logs[-1]
-    monkeypatch.setattr(bench, "_close_dcs_started", lambda exe, since, stop=True: 0)   # now it has closed
+    assert not ended and "not put back yet" in logs[-1]                 # 222 still open: wait, keep the journal
+    live["pids"] = None                                                 # Windows can't be asked: no guessing
+    b.cleanup()
+    assert not ended
+    live["pids"] = {111}                                                # only the player's own DCS is left
     b.cleanup()
     assert ended == [1]
+
+
+def test_dcs_pids_reads_tasklist(monkeypatch):
+    from dcstune import bench
+    class R: stdout = '"DCS.exe","4242","Console","1","5,000,000 K"\r\n"DCS.exe","77","Services","0","1 K"\r\n'
+    monkeypatch.setattr(bench.winproc, "run", lambda *a, **k: R())
+    assert bench.dcs_pids() == {4242, 77}
+    def boom(*a, **k): raise OSError
+    monkeypatch.setattr(bench.winproc, "run", boom)
+    assert bench.dcs_pids() is None
+
+
+def test_directive_carries_the_players_original_values(tmp_path):
+    """The hook gets the player's own values for every setting a trial changes (re-review of beta 40)."""
+    from types import SimpleNamespace
+    from dcstune import bench
+    opts = tmp_path / "options.lua"
+    opts.write_text('options = {\n\t["graphics"] = {\n\t\t["shadows"] = 4,\n\t\t["clouds"] = 2,\n\t},\n}\n')
+    b = bench.Bench.__new__(bench.Bench)
+    b.session = SimpleNamespace(saved=tmp_path / "options.lua.dcstune-original", path=opts)
+    got = b._originals({"trials": [{"set": {"shadows": 1}}, {"set": {"clouds": 0, "missing": 3}}]})
+    assert got == {"shadows": 4, "clouds": 2}
+    assert b._originals({}) == {}

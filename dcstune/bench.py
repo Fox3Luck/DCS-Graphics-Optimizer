@@ -132,24 +132,35 @@ def parse_result(raw: dict) -> dict:
     return {"scenes": scenes, "clock": raw.get("clock"), "tag": raw.get("tag")}
 
 
-def _close_dcs_started(exe, since: float, stop: bool = True) -> int:
-    """Close only a DCS.exe from this install that started after `since` (the one this test started,
-    or the one Steam started for it). Never every DCS.exe on the PC (red-team review 2026-11-30).
-    stop=False only counts them. A DCS whose path or start time Windows will not show us (one running
-    as administrator) is counted too, since we cannot tell it is not ours (re-review 2026-12-01)."""
-    act = "Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; " if stop else ""
-    ps = ("$t=[DateTime]::FromFileTimeUtc([Int64]$env:DCSTUNE_SINCE).ToLocalTime(); $n=0; "
-          "Get-Process DCS -ErrorAction SilentlyContinue | Where-Object { (-not $_.Path) -or (-not $_.StartTime) -or "
-          "(($_.Path -ieq $env:DCSTUNE_EXE) -and $_.StartTime -ge $t) } | ForEach-Object { "
-          + act + "$n++ }; $n")
-    filetime = int((since + 11644473600) * 10_000_000) - 50_000_000       # 5 s of slack for clock rounding
+def dcs_pids() -> set[int] | None:
+    """Process ids of every running DCS.exe, from tasklist (no PowerShell needed; it also lists a DCS running as
+    administrator). None when Windows could not be asked, so callers can tell "none" from "unknown"."""
     try:
-        out = winproc.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                          errors="replace", creationflags=NO_WINDOW, timeout=30,
-                          env=dict(os.environ, DCSTUNE_EXE=str(exe), DCSTUNE_SINCE=str(filetime))).stdout
-        return int((out or "0").strip().splitlines()[-1] or 0)
+        out = winproc.run(["tasklist", "/FI", "IMAGENAME eq DCS.exe", "/FO", "CSV", "/NH"], capture_output=True,
+                          text=True, errors="replace", creationflags=NO_WINDOW, timeout=30).stdout
     except Exception:
-        return 0
+        return None
+    if out is None:
+        return None
+    pids = set()
+    for line in out.splitlines():
+        cells = [c.strip('"') for c in line.split('","')]
+        if len(cells) >= 2 and cells[0].strip('"').lower() == "dcs.exe" and cells[1].isdigit():
+            pids.add(int(cells[1]))
+    return pids
+
+
+def _kill_pids(pids) -> int:
+    """Force-close exactly these DCS processes, and only while their id still belongs to a DCS.exe."""
+    live = dcs_pids() or set()
+    n = 0
+    for pid in sorted(set(pids) & live):
+        try:
+            winproc.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, creationflags=NO_WINDOW, timeout=30)
+            n += 1
+        except Exception:
+            pass
+    return n
 
 
 NEEDS_ADMIN = ("Windows only starts your DCS as administrator, and the optimizer was started normally, so it "
@@ -684,11 +695,38 @@ class Bench:
             except Exception:
                 pass
         # A DCS that Steam started for this test still holds the trial settings and would save them over the
-        # restored file when it exits (red-team review 2026-11-30): close that one too, and only that one.
-        launched = getattr(self, "_session_started", None)
-        if launched and dcs_running() and _close_dcs_started(self.exe, launched):
+        # restored file when it exits (red-team review 2026-11-30): close that one too. Only the exact processes
+        # this test started or followed, never another DCS on the PC (re-review of beta 40, 2026-12-01).
+        if self._ours() and _kill_pids(self._ours()):
             self.log("Closing the DCS that Steam started for this test.")
         self.cleanup()
+
+    def _originals(self, extra: dict) -> dict:
+        keys = set()
+        for t in (extra or {}).get("trials", []) or []:
+            keys |= set((t.get("set") or {}).keys())
+        if not keys:
+            return {}
+        try:
+            from .optionslua import Options
+            saved = self.session.saved if self.session.saved.exists() else self.session.path
+            o = Options(saved.read_bytes().decode("utf-8", errors="surrogateescape"))
+        except Exception:
+            return {}
+        out = {}
+        for k in sorted(keys):
+            v = o.get("graphics", k)
+            if isinstance(v, (bool, int, float, str)):
+                out[k] = v
+        return out
+
+    def _ours(self) -> set[int]:
+        """The DCS processes this test started (its own) or followed after Steam took over the start."""
+        pids = set(getattr(self, "_followed_pids", set()))
+        proc = getattr(self, "_proc", None)
+        if proc is not None and getattr(proc, "pid", None):
+            pids.add(proc.pid)
+        return pids
 
     def cleanup(self):
         """Put the player's files back. Runs at the end of every test, and again if the program closes
@@ -710,15 +748,17 @@ class Bench:
             self._cleanup()
 
     def _our_dcs_closed(self, wait: float = 60) -> bool:
-        since = getattr(self, "_session_started", None)
-        if not since or not dcs_running():
+        """True once no DCS this test is responsible for is running. Counted as ours: the processes it started
+        or followed, and any DCS that was not running before the test began (the test refuses to start next to
+        one, so a new one is most likely Steam's start for it). Unknown (Windows could not be asked while DCS
+        seems to run) counts as still open: never restore on a guess (re-review of beta 40)."""
+        if not getattr(self, "_session_started", None) or not dcs_running():
             return True
+        before = getattr(self, "_pids_before", None) or set()
         end = time.time() + wait
         while True:
-            try:
-                if not _close_dcs_started(self.exe, since, stop=False):
-                    return True
-            except Exception:
+            live = dcs_pids()
+            if live is not None and not ((live & self._ours()) or (live - before)):
                 return True
             if time.time() > end:
                 return False
@@ -855,13 +895,15 @@ class Bench:
         if not seen:
             return False
         self.log("  DCS was started again by another program (for example Steam); following that one...")
+        new = (dcs_pids() or set()) - (getattr(self, "_pids_before", None) or set())
+        self._followed_pids = set(getattr(self, "_followed_pids", set())) | new
         done_at = None
         while dcs_running():
             if self.result.exists():
                 done_at = done_at or time.time()
                 if time.time() - done_at > EXIT_GRACE_SEC:         # finished but did not close: close it
                     self.log("  The benchmark finished but DCS did not close by itself; closing it.")
-                    _close_dcs_started(self.exe, getattr(self, "_session_started", None) or self._launched_at)
+                    _kill_pids(self._ours())
                     time.sleep(5)
                     return True
             elif time.time() > deadline and not self._still_working(deadline):
@@ -996,7 +1038,10 @@ class Bench:
                 "mission": str(self.mission_dst), "scenes": SCENES + ([BUSY_SCENE] if self.busy else []),
                 "scene_sec": SHORT_SCENE_SEC if short else self.scene_sec,
                 "scene_lead_sec": SHORT_LEAD_SEC if short else 4, "settle_sec": self.settle_sec,
-                "total_timeout": timeout - 30},
+                "total_timeout": timeout - 30,
+                # The player's own values for every graphics setting a trial changes, so the hook can put
+                # them back inside DCS if it has to stand down (re-review of beta 40, 2026-12-01).
+                "originals": self._originals(directive_extra)},
                 # development only: force the fallback way of finding the aircraft (issue #3)
                 **({"subject_source": os.environ["DCSTUNE_SUBJECT_SOURCE"]}
                    if os.environ.get("DCSTUNE_SUBJECT_SOURCE") in ("server", "direct") else {}),
@@ -1017,6 +1062,7 @@ class Bench:
         started = time.time()
         if not getattr(self, "_session_started", None):
             self._session_started = started      # the first DCS start of this test session
+            self._pids_before = dcs_pids() or set()   # DCS already running then is never ours
         for attempt in (1, 2):
             if attempt == 2:
                 self.log("  DCS closed straight away; waiting a moment and starting it again...")

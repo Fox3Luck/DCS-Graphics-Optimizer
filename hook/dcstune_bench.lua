@@ -162,10 +162,28 @@ end
 -- Put back the graphics values this test changed inside the running DCS (beta 40, red-team re-review):
 -- after a stand-down the player's own session must not keep the trial settings.
 local function restoreOriginals()
-  if type(state.orig) ~= "table" or next(state.orig) == nil then return end
+  -- The player's own values: as DCS reported them before the first trial, else as the optimizer read them
+  -- from the player's options.lua (works for the Options.Data fallback too; re-review of beta 40).
+  local orig = {}
+  if type(D.originals) == "table" then
+    for k, v in pairs(D.originals) do
+      local tv = type(v)
+      if type(k) == "string" and k:match("^[%w_]+$") and (tv == "number" or tv == "boolean" or tv == "string") then
+        orig[k] = v
+      end
+    end
+  end
+  if type(state.orig) == "table" then for k, v in pairs(state.orig) do orig[k] = v end end
+  if next(orig) == nil then return end
   local ok, err = pcall(function()
-    local editor = require('optionsEditor')
-    for k, v in pairs(state.orig) do editor.setOption("graphics." .. k, v) end
+    local okE, editor = pcall(require, 'optionsEditor')
+    if okE and type(editor) == "table" and type(editor.setOption) == "function" then
+      for k, v in pairs(orig) do editor.setOption("graphics." .. k, v) end
+      return
+    end
+    local data = require('Options.Data')
+    for k, v in pairs(orig) do data.setGraphics(k, v) end
+    data.saveChanges()
   end)
   L("put back the original graphics values in DCS: " .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
 end

@@ -110,12 +110,13 @@ KEY = "0123456789abcdef0123456789abcdef"
 
 def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=400, hook_key=KEY, dead=(),
          wrap_dostring=None, no_direct=True, host_delay=0, host_refusals=0, freeze_after_start=0,
-         foreign_mission=None, mission_name_unknown=False, base_opt=None):
+         foreign_mission=None, mission_name_unknown=False, base_opt=None, no_editor=False):
     (tmp_path / "Config").mkdir()
     # the hook builds Windows paths; map them onto the temp dir
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
     w = World(tmp_path, missing)
     w.foreign_mission, w.mission_name_unknown, w.base_opt = foreign_mission, mission_name_unknown, base_opt
+    w.no_editor = no_editor
     w.dead_states = lua.table_from({st: True for st in dead})
     w.json2lua = lambda s: lua.eval("function(j) return j end")(_to_lua(lua, json.loads(s)))
     files = {}
@@ -399,3 +400,17 @@ def test_same_file_name_in_another_folder_is_not_ours(tmp_path, monkeypatch):
     w, raw, _ = _run(tmp_path, monkeypatch, DIRECTIVE,
                      foreign_mission="C:\\Elsewhere\\dcstune_bench.miz", max_seconds=60)
     assert raw["ok"] is False and w.exit is False
+
+
+def test_stand_down_puts_values_back_through_the_fallback_interface(tmp_path, monkeypatch):
+    """Re-review of beta 40: with only Options.Data available (no optionsEditor), the hook still puts the
+    player's own values back when it stands down, using the originals the optimizer read from options.lua.
+    Odd names or values in that list are ignored."""
+    d = dict(DIRECTIVE, trials=[{"tag": "a", "set": {"shadows": 1}}],
+             originals={"shadows": 4, 'x"]=1 --': 9, "clouds": {"bad": 1}})
+    w, raw, _ = _run(tmp_path, monkeypatch, d, foreign_mission="C:\\Other\\their.miz", max_seconds=60,
+                     no_editor=True)
+    assert raw["ok"] is False and w.exit is False
+    assert any("optionsEditor unusable" in m for m in w.log)         # really the fallback path
+    assert w.opts[-1][1:] == ("shadows", 4)
+    assert not any(k not in ("shadows",) for _, k, _v in w.opts)
