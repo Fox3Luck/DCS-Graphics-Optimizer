@@ -26,7 +26,8 @@ net = {
   start_server = function(cfg) W.cfg(cfg.port, cfg.bind_address, cfg.maxPlayers, cfg.advanced.allow_object_export)
     W.hosts = W.hosts + 1
     if W.hosts <= W.host_refusals then return -1 end     -- DCS not signed in to multiplayer yet (#27)
-    W.started(cfg.isPublic, cfg.password, cfg.missionList[1]); wall = wall + W.host_delay; return true end,
+    W.started(cfg.isPublic, cfg.password, cfg.missionList[1]); W.loaded = cfg.missionList[1]
+    wall = wall + W.host_delay; return true end,
   stop_network = function() W.netstop() end,
   dostring_in = function(state, code)
     W.asked(state)
@@ -55,12 +56,16 @@ local live = {}
 package.preload['optionsEditor'] = function()
   if W.no_editor then return {} end
   return { setOption = function(k, v) live[k] = v; W.setopt((k:gsub("^graphics%.", "")), v); W.saved() end,
-           getOption = function(k) return live[k] end }
+           getOption = function(k) if live[k] == nil then return W.base_opt end return live[k] end }
 end
 package.preload['Options.Data'] = function()
   return { setGraphics = function(k, v) W.setopt(k, v) end, saveChanges = function() W.saved() end }
 end
 DCS = { getRealTime = function() return wall end, setPause = function() end,
+        getMissionFilename = function()
+          if W.foreign_mission then return W.foreign_mission end
+          if W.mission_name_unknown then return nil end
+          return W.loaded end,
         stopMission = function() W.stopreq() end,
         makeScreenShot = function(n) W.shot(n) end,
         exitProcess = function() W.exited() end,
@@ -79,6 +84,8 @@ class World:
         self.starts, self.stop_requested, self.opts, self.saves, self.netstops = 0, False, [], 0, 0
         self.no_editor = False
         self.dead_states, self.states_asked = {}, []
+        self.loaded = self.foreign_mission = self.base_opt = None
+        self.mission_name_unknown = False
 
     def asked(self, state):
         if not self.states_asked or self.states_asked[-1] != state:
@@ -102,11 +109,13 @@ KEY = "0123456789abcdef0123456789abcdef"
 
 
 def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=400, hook_key=KEY, dead=(),
-         wrap_dostring=None, no_direct=True, host_delay=0, host_refusals=0, freeze_after_start=0):
+         wrap_dostring=None, no_direct=True, host_delay=0, host_refusals=0, freeze_after_start=0,
+         foreign_mission=None, mission_name_unknown=False, base_opt=None):
     (tmp_path / "Config").mkdir()
     # the hook builds Windows paths; map them onto the temp dir
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
     w = World(tmp_path, missing)
+    w.foreign_mission, w.mission_name_unknown, w.base_opt = foreign_mission, mission_name_unknown, base_opt
     w.dead_states = lua.table_from({st: True for st in dead})
     w.json2lua = lambda s: lua.eval("function(j) return j end")(_to_lua(lua, json.loads(s)))
     files = {}
@@ -364,3 +373,29 @@ def test_same_folder_spelled_differently_still_runs(tmp_path, monkeypatch):
         (tmp_path / f"bad{i}").mkdir()
         w, raw, _ = _run(tmp_path / f"bad{i}", monkeypatch, dict(DIRECTIVE, mission=bad))
         assert raw is None and any("not the bundled mission" in m for m in w.log)
+
+
+def test_stands_down_on_a_mission_it_did_not_host(tmp_path, monkeypatch):
+    """Red-team review 2026-11-30 and re-review 2026-12-01: another add-on (or the player) gets a different
+    mission running. The hook must stand down: no driving, no closing DCS, and the graphics values it
+    set inside DCS go back to what they were."""
+    d = dict(DIRECTIVE, trials=[{"tag": "a", "set": {"shadows": 1}}])
+    w, raw, _ = _run(tmp_path, monkeypatch, d, foreign_mission="C:\\Other\\Missions\\their_test.miz",
+                     base_opt=4, max_seconds=60)
+    assert raw is not None and raw["ok"] is False and "another mission" in raw["reason"]
+    assert w.exit is False and not w.cams
+    assert w.opts[-1][1:] == ("shadows", 4)                     # the original value is back in DCS
+    assert any("stood down" in m for m in w.log)
+
+
+def test_stands_down_when_dcs_cannot_name_the_mission(tmp_path, monkeypatch):
+    """Fail closed: if DCS will not say which mission is running, the hook does not assume it is ours."""
+    w, raw, _ = _run(tmp_path, monkeypatch, DIRECTIVE, mission_name_unknown=True, max_seconds=60)
+    assert raw["ok"] is False and "another mission" in raw["reason"] and w.exit is False
+
+
+def test_same_file_name_in_another_folder_is_not_ours(tmp_path, monkeypatch):
+    """Only the full path of our own copy counts, not just a file called dcstune_bench.miz."""
+    w, raw, _ = _run(tmp_path, monkeypatch, DIRECTIVE,
+                     foreign_mission="C:\\Elsewhere\\dcstune_bench.miz", max_seconds=60)
+    assert raw["ok"] is False and w.exit is False

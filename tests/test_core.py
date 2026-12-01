@@ -991,3 +991,29 @@ def test_red_team_fixes_2026_11_30(tmp_path):
     hook = (bench.HOOK_SRC).read_text()
     assert "missionIsOurs" in hook and "local function disarm" in hook and "state.hosting = true" in hook
     assert "explorer.exe\", sys.executable" not in inspect.getsource(winproc)
+
+
+def test_settings_wait_for_the_dcs_this_test_started(tmp_path, monkeypatch):
+    """Red-team re-review 2026-12-01: if a DCS this test started (for example one Steam started) is still
+    open, putting the settings back now would be undone when it exits. Leave the test open instead; the
+    next start of the optimizer puts them back."""
+    import threading, time as _t
+    from dcstune import bench
+    b = bench.Bench.__new__(bench.Bench)
+    b._cleaned = b._stopped = False
+    b._session_started, b.exe = _t.time() - 100, tmp_path / "DCS.exe"
+    b._lock = threading.RLock()
+    monkeypatch.setattr(bench.Bench, "_state_lock", lambda self: self._lock, raising=False)
+    logs, ended = [], []
+    b.log = logs.append
+    b._cleanup = lambda: ended.append(1)
+    monkeypatch.setattr(bench, "dcs_running", lambda: True)
+    monkeypatch.setattr(bench, "_close_dcs_started", lambda exe, since, stop=True: 1)
+    monkeypatch.setattr(bench.time, "sleep", lambda s: None)
+    clock = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(bench.time, "time", lambda: _t.mktime(_t.localtime()) + next(clock))
+    b.cleanup()
+    assert not ended and "not put back yet" in logs[-1]
+    monkeypatch.setattr(bench, "_close_dcs_started", lambda exe, since, stop=True: 0)   # now it has closed
+    b.cleanup()
+    assert ended == [1]

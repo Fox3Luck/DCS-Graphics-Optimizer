@@ -132,13 +132,16 @@ def parse_result(raw: dict) -> dict:
     return {"scenes": scenes, "clock": raw.get("clock"), "tag": raw.get("tag")}
 
 
-def _close_dcs_started(exe, since: float) -> int:
+def _close_dcs_started(exe, since: float, stop: bool = True) -> int:
     """Close only a DCS.exe from this install that started after `since` (the one this test started,
-    or the one Steam started for it). Never every DCS.exe on the PC (red-team review 2026-11-30)."""
+    or the one Steam started for it). Never every DCS.exe on the PC (red-team review 2026-11-30).
+    stop=False only counts them. A DCS whose path or start time Windows will not show us (one running
+    as administrator) is counted too, since we cannot tell it is not ours (re-review 2026-12-01)."""
+    act = "Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; " if stop else ""
     ps = ("$t=[DateTime]::FromFileTimeUtc([Int64]$env:DCSTUNE_SINCE).ToLocalTime(); $n=0; "
-          "Get-Process DCS -ErrorAction SilentlyContinue | Where-Object { $_.Path -and "
-          "($_.Path -ieq $env:DCSTUNE_EXE) -and $_.StartTime -ge $t } | ForEach-Object { "
-          "Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $n++ }; $n")
+          "Get-Process DCS -ErrorAction SilentlyContinue | Where-Object { (-not $_.Path) -or (-not $_.StartTime) -or "
+          "(($_.Path -ieq $env:DCSTUNE_EXE) -and $_.StartTime -ge $t) } | ForEach-Object { "
+          + act + "$n++ }; $n")
     filetime = int((since + 11644473600) * 10_000_000) - 50_000_000       # 5 s of slack for clock rounding
     try:
         out = winproc.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
@@ -684,8 +687,7 @@ class Bench:
         # restored file when it exits (red-team review 2026-11-30): close that one too, and only that one.
         launched = getattr(self, "_session_started", None)
         if launched and dcs_running() and _close_dcs_started(self.exe, launched):
-            self.log("Closed the DCS that Steam started for this test.")
-            time.sleep(3)
+            self.log("Closing the DCS that Steam started for this test.")
         self.cleanup()
 
     def cleanup(self):
@@ -694,10 +696,33 @@ class Bench:
         with self._state_lock():
             if getattr(self, "_cleaned", False):
                 return
+            # Never put the player's settings back while a DCS this test started is still open: on exit it
+            # would write the trial settings over them (red-team re-review 2026-12-01). Wait for it to close;
+            # if it will not, leave the test open, and the next start of the optimizer puts them back.
+            if not self._our_dcs_closed():
+                self._stopped = True
+                self.log("A DCS started by this test is still open, so your settings are not put back yet. "
+                         "Close DCS; the next time you open the optimizer it puts them back.")
+                return
             self._cleaned = self._stopped = True
             with _open_lock:
                 _open_benches.discard(self)
             self._cleanup()
+
+    def _our_dcs_closed(self, wait: float = 60) -> bool:
+        since = getattr(self, "_session_started", None)
+        if not since or not dcs_running():
+            return True
+        end = time.time() + wait
+        while True:
+            try:
+                if not _close_dcs_started(self.exe, since, stop=False):
+                    return True
+            except Exception:
+                return True
+            if time.time() > end:
+                return False
+            time.sleep(2)
 
     def _cleanup(self):
         remove_leftovers(self.profile_dir)

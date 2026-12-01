@@ -159,19 +159,37 @@ end
 -- as SRS use); 'Options.Data' is the options screen's own module and is the fallback.
 -- Red-team review 2026-11-30: once armed, never act on a mission that is not ours (another add-on's
 -- mission, or anything the player starts). Stand down without touching settings or closing DCS.
+-- Put back the graphics values this test changed inside the running DCS (beta 40, red-team re-review):
+-- after a stand-down the player's own session must not keep the trial settings.
+local function restoreOriginals()
+  if type(state.orig) ~= "table" or next(state.orig) == nil then return end
+  local ok, err = pcall(function()
+    local editor = require('optionsEditor')
+    for k, v in pairs(state.orig) do editor.setOption("graphics." .. k, v) end
+  end)
+  L("put back the original graphics values in DCS: " .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
+end
+
 local function disarm(reason)
   if state.finished then return end
   state.finished = true
+  restoreOriginals()
   writeResult(false, reason)
   L("stood down: " .. tostring(reason))
 end
 
+local function normPath(p)
+  return (tostring(p):lower():gsub("/", "\\"))
+end
+
+-- True only when DCS positively reports our own test mission file. Unknown counts as not ours
+-- (fail closed), and a full path must match the full path the optimizer gave us, not just the name.
 local function missionIsOurs()
   local ok, fn = pcall(function() return DCS.getMissionFilename() end)
-  if not ok or type(fn) ~= "string" or fn == "" then return nil end      -- unknown: cannot tell
-  local want = tostring(D.mission):lower():gsub("/", "\\"):match("([^\\]+)$")
-  local got = fn:lower():gsub("/", "\\"):match("([^\\]+)$")
-  return got == want
+  if not ok or type(fn) ~= "string" or fn == "" then return false, "unknown" end
+  local got, want = normPath(fn), normPath(D.mission)
+  if got:find("\\", 1, true) then return got == want, fn end
+  return got == want:match("([^\\]+)$"), fn                 -- DCS gave a bare file name
 end
 
 local function keysOf(t)
@@ -188,7 +206,12 @@ local function applyOptions(set)
   local ok, err = pcall(function()
     local okE, editor = pcall(require, 'optionsEditor')
     if okE and type(editor) == "table" and type(editor.setOption) == "function" then
+      state.orig = state.orig or {}
       for k, v in pairs(set) do
+        if state.orig[k] == nil then
+          local okG, cur = pcall(editor.getOption, "graphics." .. k)
+          if okG and cur ~= nil then state.orig[k] = cur end      -- the value before this test touched it
+        end
         editor.setOption("graphics." .. k, v)
         names[#names + 1] = k .. "=" .. tostring(v)
       end
@@ -249,6 +272,7 @@ local function tryHost()
   scfg["require_pure_clients"] = false
   state.hosting = true                -- our own mission may start inside this call
   local ok, ret = pcall(function() return net.start_server(scfg) end)
+  state.hosting = false
   L("net.start_server ok=" .. tostring(ok) .. " ret=" .. tostring(ret) .. " try=" .. state.host_tries)
   if not ok then state.hosted = true; finish(false, "start_server failed"); return end
   if type(ret) == "number" and ret < 0 then          -- refused; DCS's own log says why
@@ -449,9 +473,11 @@ local h = {}
 
 function h.onSimulationStart()
   if state.finished then return end
-  if not (state.hosted or state.hosting) or missionIsOurs() == false then
+  local ours, fn = missionIsOurs()
+  L("mission started: " .. tostring(fn))
+  if not (state.hosted or state.hosting) or not ours then
     -- A mission started that this test did not host (another add-on hosting its own, or the player).
-    disarm("another mission was started in DCS (" .. tostring(pcall(DCS.getMissionFilename) and DCS.getMissionFilename() or "?")
+    disarm("another mission was started in DCS (" .. tostring(fn)
            .. "); another add-on or script may be running its own test")
     return
   end

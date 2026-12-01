@@ -53,6 +53,20 @@ def prefer_system32_on() -> bool | None:
     return bool(flags.value & PREFER_SYSTEM32_BIT)
 
 
+def _windows_dir() -> str:
+    """The Windows folder as Windows itself reports it, not from environment variables another program
+    could set (red-team re-review 2026-12-01)."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        n = ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buf, 260)
+        if 0 < n < 260:
+            return buf.value
+    except Exception:
+        pass
+    return os.environ.get("SystemRoot") or r"C:\Windows"
+
+
 def restart_through_explorer() -> bool:
     """Called once at start-up of the packaged app. True means a clean copy was started and
     this one should exit. Never restarts twice in a row (no loop if Explorer has it too)."""
@@ -65,7 +79,7 @@ def restart_through_explorer() -> bool:
         pass
     try:
         RESTART_MARK.write_text(str(os.getpid()))
-        popen([os.path.join(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows", "explorer.exe"), sys.executable])
+        popen([os.path.join(_windows_dir(), "explorer.exe"), sys.executable])
     except OSError:
         return False
     return True
