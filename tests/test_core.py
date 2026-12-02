@@ -1045,3 +1045,38 @@ def test_directive_carries_the_players_original_values(tmp_path):
     got = b._originals({"trials": [{"set": {"shadows": 1}}, {"set": {"clouds": 0, "missing": 3}}]})
     assert got == {"shadows": 4, "clouds": 2}
     assert b._originals({}) == {}
+
+
+def test_beta41_review_fixes(tmp_path, monkeypatch):
+    """Re-review of beta 41: an empty process list while DCS runs is 'unknown' (no restore), and a Steam
+    hand-off only claims a new DCS when exactly one appeared."""
+    import threading
+    from dcstune import bench
+    b = bench.Bench.__new__(bench.Bench)
+    b._cleaned = b._stopped = False
+    b._session_started, b._pids_before, b._followed_pids = 1.0, set(), set()
+    b._lock = threading.RLock()
+    logs, ended = [], []
+    b.log = logs.append
+    b._cleanup = lambda: ended.append(1)
+    monkeypatch.setattr(bench.time, "sleep", lambda s: None)
+    clock = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(bench.time, "time", lambda: 1_000_000 + next(clock))
+    monkeypatch.setattr(bench, "dcs_running", lambda: True)
+    monkeypatch.setattr(bench, "dcs_pids", lambda: set())          # Windows says DCS runs, list unreadable
+    b.cleanup()
+    assert not ended
+    # hand-off: two new DCS at once -> claim neither
+    b2 = bench.Bench.__new__(bench.Bench)
+    b2._pids_before, b2._followed_pids, b2.log = set(), set(), logs.append
+    b2.result = tmp_path / "r.json"; b2.directive = tmp_path / "d.json"
+    state = {"n": 0}
+    def running():
+        state["n"] += 1
+        return state["n"] < 3
+    monkeypatch.setattr(bench, "dcs_running", running)
+    monkeypatch.setattr(bench, "dcs_pids", lambda: {501, 502})
+    monkeypatch.setattr(bench, "steam_running", lambda: True, raising=False)
+    b2._still_working = lambda d: True
+    b2._follow_handoff(deadline=2_000_000, wait=10)
+    assert b2._followed_pids == set() and any("More than one new DCS" in m for m in logs)

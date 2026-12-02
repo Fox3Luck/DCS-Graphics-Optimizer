@@ -758,7 +758,10 @@ class Bench:
         end = time.time() + wait
         while True:
             live = dcs_pids()
-            if live is not None and not ((live & self._ours()) or (live - before)):
+            # An empty list while Windows says DCS is running means the list could not be read: unknown,
+            # not "closed" (re-review of beta 41).
+            known = live is not None and (live or not dcs_running())
+            if known and not ((live & self._ours()) or (live - before)):
                 return True
             if time.time() > end:
                 return False
@@ -895,8 +898,11 @@ class Bench:
         if not seen:
             return False
         self.log("  DCS was started again by another program (for example Steam); following that one...")
-        new = (dcs_pids() or set()) - (getattr(self, "_pids_before", None) or set())
-        self._followed_pids = set(getattr(self, "_followed_pids", set())) | new
+        new = (dcs_pids() or set()) - (getattr(self, "_pids_before", None) or set()) - self._ours()
+        if len(new) == 1:                          # only claim it when it can only be the one Steam started
+            self._followed_pids = set(getattr(self, "_followed_pids", set())) | new
+        elif new:
+            self.log("  More than one new DCS appeared; the optimizer will not close any of them itself.")
         done_at = None
         while dcs_running():
             if self.result.exists():
@@ -911,6 +917,7 @@ class Bench:
                 self._keep_failure_log()
                 raise BenchError("DCS did not finish the benchmark in time. Close DCS, then try again.")
             time.sleep(2)
+        self._followed_pids = set()                # it has exited; never act on a reused process id later
         return True
 
     def _log_tail(self, size: int = 200_000) -> bytes | None:
