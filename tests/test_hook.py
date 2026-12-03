@@ -414,3 +414,13 @@ def test_stand_down_puts_values_back_through_the_fallback_interface(tmp_path, mo
     assert any("optionsEditor unusable" in m for m in w.log)         # really the fallback path
     assert w.opts[-1][1:] == ("shadows", 4)
     assert not any(k not in ("shadows",) for _, k, _v in w.opts)
+
+
+def test_normal_finish_puts_the_players_values_back_before_closing(tmp_path, monkeypatch):
+    """1.0 review: before DCS closes at the end of a test, the hook sets the player's own values again, so DCS
+    never saves a trial value on exit (and a session that fails to close keeps the player's settings)."""
+    d = dict(DIRECTIVE, trials=[{"tag": "a", "set": {}}, {"tag": "b", "set": {"shadows": 1}}])
+    w, raw, _ = _run(tmp_path, monkeypatch, d, base_opt=4)
+    assert raw["ok"] is True and w.exit
+    assert w.opts[-1][1:] == ("shadows", 4)
+    assert ("shadows", 1) in [o[1:] for o in w.opts]                 # the trial value was used before that

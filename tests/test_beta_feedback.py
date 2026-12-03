@@ -149,9 +149,13 @@ def test_interrupted_test_keeps_settings_the_player_changed_afterwards(tmp_path)
     o = Options.load(p)
     o.update({"graphics.clouds": 0, "graphics.visibRange": "Low"})   # visibRange: the player's own change
     o.save(p)
-    edited = sha256(p)
     assert recover(p, keep_player_edits=True) == "kept"
-    assert sha256(p) == edited
+    # 1.0 review: only the player's own change survives; values the test tried go back to the original,
+    # so they never become the player's new normal.
+    now, before = Options.load(p), Options(original.decode())
+    assert now.get("graphics", "visibRange") == "Low"
+    for k in ("shadows", "sync", "clouds"):
+        assert now.get("graphics", k) == before.get("graphics", k)
     assert [b.read_bytes() for b in list_backups(p)] == [original]   # Undo goes back to before the test
     assert not (tmp_path / "options.lua.dcstune-original").exists()
     assert recover(p, keep_player_edits=True) is False

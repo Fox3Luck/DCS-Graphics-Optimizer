@@ -29,7 +29,9 @@ class Engine:
         self.info = sysinfo.collect()
         self.profile = sysinfo.pick_profile(self.info, profile_name)
         self._use_prefs()
-        self.recovered = recover(self.profile["options"], keep_player_edits=True)
+        # Never put settings back while a DCS is open: it would write its own over them when it exits. The
+        # next start of the optimizer does it instead (1.0 review).
+        self.recovered = False if bench.dcs_running() else recover(self.profile["options"], keep_player_edits=True)
         if not bench.dcs_running():
             bench.remove_leftovers(self.profile["path"])     # a hook left by an interrupted test
 

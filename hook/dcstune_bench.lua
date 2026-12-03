@@ -147,10 +147,15 @@ local function writeResult(ok, reason)
   L("result written ok=" .. tostring(ok) .. " reason=" .. tostring(reason or ""))
 end
 
+local restoreOriginals          -- defined below; finish needs it (1.0 review)
+
 local function finish(ok, reason)
   if state.finished then return end
   state.finished = true
   writeResult(ok, reason)
+  -- Put the player's own graphics values back inside DCS before it closes, so DCS never saves the test's
+  -- values on exit, even if closing fails and the player keeps flying in this session (1.0 review).
+  if restoreOriginals then pcall(restoreOriginals) end
   pcall(function() DCS.exitProcess() end)
 end
 
@@ -161,7 +166,7 @@ end
 -- mission, or anything the player starts). Stand down without touching settings or closing DCS.
 -- Put back the graphics values this test changed inside the running DCS (beta 40, red-team re-review):
 -- after a stand-down the player's own session must not keep the trial settings.
-local function restoreOriginals()
+restoreOriginals = function()
   -- The player's own values: as DCS reported them before the first trial, else as the optimizer read them
   -- from the player's options.lua (works for the Options.Data fallback too; re-review of beta 40).
   local orig = {}
@@ -226,9 +231,11 @@ local function applyOptions(set)
     if okE and type(editor) == "table" and type(editor.setOption) == "function" then
       state.orig = state.orig or {}
       for k, v in pairs(set) do
-        if state.orig[k] == nil then
+        state.seen = state.seen or {}
+        if not state.seen[k] then             -- only before the test first touches it, never a trial value
+          state.seen[k] = true
           local okG, cur = pcall(editor.getOption, "graphics." .. k)
-          if okG and cur ~= nil then state.orig[k] = cur end      -- the value before this test touched it
+          if okG and cur ~= nil then state.orig[k] = cur end
         end
         editor.setOption("graphics." .. k, v)
         names[#names + 1] = k .. "=" .. tostring(v)

@@ -293,6 +293,7 @@ async function refresh() {
   card($("fit"), sc.settings, sc.settings.findings);
   $("undo").classList.toggle("hidden", !sc.can_undo);
   if (sc.recovered === "kept") note("An earlier test was interrupted, and you have changed DCS settings since then. Your current settings were kept. To go back to your settings from before that test, press Undo last change.");
+  else if (sc.recovered === "missing" || sc.recovered === "suspect") note("An earlier test was interrupted, and the optimizer's own copy of your settings from before it is missing or damaged, so it changed nothing. If your DCS settings look wrong, press Undo last change to go back to an earlier backup.");
   else if (sc.recovered) note("An earlier test was interrupted. Your original settings have been restored.");
   if (sc.vr_test_build)
     $("subtitle").textContent = "VR test build. With VR on in your DCS profile, the test runs in your headset.";

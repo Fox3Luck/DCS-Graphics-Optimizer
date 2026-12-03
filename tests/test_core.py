@@ -972,9 +972,9 @@ def test_red_team_fixes_2026_11_30(tmp_path):
     opts = tmp_path / "options.lua"; opts.write_text("options = {}\n")
     (tmp_path / O.JOURNAL_NAME).write_text(_json.dumps({"original": "options.lua", "sha256": "x", "tried": {}}))
     import pytest as _p
-    with _p.raises(RuntimeError):
-        O.recover(opts)
-    assert opts.exists()
+    assert O.recover(opts) == "suspect"                     # 1.0: set aside, never raise
+    assert opts.read_text() == "options = {}\n" and not (tmp_path / O.JOURNAL_NAME).exists()
+    assert list(tmp_path.glob(O.JOURNAL_NAME + ".unexpected-*"))
     # atomic_write uses a fresh temp file and leaves none behind
     O.atomic_write(tmp_path / "a.txt", b"hello")
     assert (tmp_path / "a.txt").read_bytes() == b"hello"
@@ -1103,3 +1103,24 @@ def test_close_only_a_dcs_from_this_install(tmp_path, monkeypatch):
     assert b._ours() == set()
     b._proc = SimpleNamespace(pid=99, poll=lambda: None)                   # still running
     assert b._ours() == {99}
+
+
+
+def test_recover_never_loses_or_promotes_settings(tmp_path):
+    """1.0 review: a missing saved original keeps the record and changes nothing; a bad journal never stops
+    the program from opening; quotes and line breaks in a value can't break options.lua."""
+    import hashlib, json as _json
+    from dcstune import optionslua as O
+    opts = tmp_path / "options.lua"
+    opts.write_text('options = {\n\t["graphics"] = {\n\t\t["shadows"] = 0,\n\t},\n}\n')
+    j = tmp_path / O.JOURNAL_NAME
+    j.write_text(_json.dumps({"original": "options.lua.dcstune-original", "sha256": "x", "tried": {}}))
+    assert O.recover(opts, keep_player_edits=True) == "missing"
+    assert not j.exists() and list(tmp_path.glob(O.JOURNAL_NAME + ".no-original-*"))
+    j.write_text("{not json")
+    assert O.recover(opts) == "suspect"
+    saved = tmp_path / "options.lua.dcstune-original"
+    saved.write_bytes(b"x")
+    j.write_text(_json.dumps({"original": saved.name, "sha256": "0" * 64}))
+    assert O.recover(opts) == "suspect" and saved.exists()          # hash mismatch: keep the copy, change nothing
+    assert O.format_value('a"b\nc\\d') == '"a\\"b\\010c\\\\d"'

@@ -24,8 +24,12 @@ from .optionslua import Options, backup, list_backups, recover, atomic_write
 def _context(args):
     info = sysinfo.collect()
     profile = sysinfo.pick_profile(info, args.profile)
-    got = recover(profile["options"], keep_player_edits=True)
-    if got == "kept":
+    from . import bench as _b
+    got = False if _b.dcs_running() else recover(profile["options"], keep_player_edits=True)
+    if got in ("missing", "suspect"):
+        print("An earlier run was interrupted, and the saved copy of your settings is missing or damaged, so "
+              "nothing was changed. 'undo' goes back to an earlier backup if your settings look wrong.")
+    elif got == "kept":
         print("An earlier run was interrupted and you have changed DCS settings since; they were kept. "
               "'undo' goes back to your settings from before that run.")
     elif got:

@@ -49,7 +49,17 @@ def format_value(value) -> str:
             return str(int(value))
         return "%.14g" % value
     if isinstance(value, str):
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        # Escape everything that could end the Lua string early: backslash, quote and every control
+        # character, including line breaks (1.0 review).
+        out = []
+        for ch in value:
+            if ch in ('\\', '"'):
+                out.append('\\' + ch)
+            elif ord(ch) < 32 or ord(ch) == 127:
+                out.append('\\%03d' % ord(ch))
+            else:
+                out.append(ch)
+        return '"' + "".join(out) + '"'
     raise TypeError(f"unsupported options.lua value: {value!r}")
 
 
@@ -260,39 +270,69 @@ def _player_edits(current: bytes, original: bytes, tried: dict) -> list[str]:
                   if k in orig and v != orig[k] and json.dumps(v) not in tried.get(k, ()))
 
 
+def _set_aside(journal: Path, why: str) -> None:
+    """Keep a journal we will not act on, renamed so it is not read again (records are kept, never deleted)."""
+    try:
+        journal.replace(journal.with_name(f"{journal.name}.{why}-{time.strftime('%Y%m%d-%H%M%S')}"))
+    except OSError:
+        pass
+
+
 def recover(options_path, keep_player_edits: bool = False) -> str | bool:
     """Close a trial session that was left open (the tool or the PC stopped mid-test).
 
-    Normally the original options.lua is put back ("restored"). With keep_player_edits,
-    if the player has changed settings in DCS since then, their current file is kept and
-    the original is saved as an Undo backup instead ("kept"). False: nothing to recover."""
+    Normally the original options.lua is put back ("restored"). With keep_player_edits, if the player has
+    changed settings in DCS since then, the original comes back with just those changes on top, and the file
+    as it was is kept as an Undo backup ("kept"). When the saved original is gone or the journal cannot be
+    trusted, nothing is changed and the journal is set aside ("missing" / "suspect"). False: nothing to
+    recover. It never raises for a bad journal, so the program always opens (1.0 review)."""
     path = Path(options_path)
     journal = path.with_name(JOURNAL_NAME)
     if not journal.exists():
         return False
-    info = json.loads(journal.read_text())
+    try:
+        info = json.loads(journal.read_text())
+        if not isinstance(info, dict):
+            raise ValueError("journal is not an object")
+    except Exception:
+        _set_aside(journal, "unreadable")
+        return "suspect"
     # Only ever our own saved-original file: a tampered journal must not point at options.lua itself or
     # any other file in Config (red-team review 2026-11-30).
     if info.get("original") != path.name + ".dcstune-original":
-        raise RuntimeError("the test journal names an unexpected file; not restoring from it")
+        _set_aside(journal, "unexpected")
+        return "suspect"
     saved = path.with_name(info["original"])
+    if not saved.exists():
+        # The only copy of the player's own settings is gone: do not pretend it was restored, and do not
+        # throw away the record of the interrupted test.
+        _set_aside(journal, "no-original")
+        return "missing"
+    data = saved.read_bytes()
+    if hashlib.sha256(data).hexdigest() != info.get("sha256"):
+        _set_aside(journal, "hash-mismatch")
+        return "suspect"
     outcome = "restored"
-    if saved.exists():
-        data = saved.read_bytes()
-        if hashlib.sha256(data).hexdigest() != info["sha256"]:
-            raise RuntimeError(f"saved original {saved} does not match journal hash; not restoring")
-        current = path.read_bytes() if path.exists() else b""
-        if keep_player_edits and current and _player_edits(current, data, info.get("tried", {})):
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            dst = path.with_name(BACKUP_PREFIX + stamp)
-            n = 1
-            while dst.exists():
-                dst = path.with_name(f"{BACKUP_PREFIX}{stamp}-{n}")
-                n += 1
-            atomic_write(dst, data)
-            outcome = "kept"
-        else:
-            atomic_write(path, data)
-        saved.unlink(missing_ok=True)
+    current = path.read_bytes() if path.exists() else b""
+    edits = _player_edits(current, data, info.get("tried", {})) if keep_player_edits and current else []
+    if edits:
+        # Keep only what the player changed; every other setting goes back to the original, so values the
+        # test tried never become the new normal (1.0 review).
+        keep_as = path.with_name(BACKUP_PREFIX + time.strftime("%Y%m%d-%H%M%S"))
+        n = 1
+        while keep_as.exists():
+            keep_as = path.with_name(f"{BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{n}")
+            n += 1
+        atomic_write(keep_as, data)
+        merged = Options(data.decode("utf-8", errors="surrogateescape"))
+        cur = Options(current.decode("utf-8", errors="surrogateescape"))
+        for dotted in edits:
+            sec, key = dotted.split(".", 1)
+            merged.set(sec, key, cur.get(sec, key))
+        atomic_write(path, merged.dumps())
+        outcome = "kept"
+    else:
+        atomic_write(path, data)
+    saved.unlink(missing_ok=True)
     journal.unlink(missing_ok=True)
     return outcome

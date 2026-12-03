@@ -995,7 +995,13 @@ class Bench:
         self.directive.unlink(missing_ok=True)
         self._keep_failure_log()
         self._check_runtime()
-        self.session.end()                      # at once, not when the test winds down
+        # Put the settings back at once, but only once no DCS this test started (Steam's one included) is still
+        # open, for example sitting on its crash box. Otherwise the normal clean-up waits, or the next start
+        # of the optimizer does it (1.0 review).
+        if self._ours():
+            _kill_pids(self._ours(), getattr(self, "exe", None))
+        if self._our_dcs_closed(wait=30):
+            self.session.end()
         raise DcsCrashed(crash_message(during_startup=b"DCSTUNE" not in tail))
 
     def _graphics_reset(self) -> bool:
