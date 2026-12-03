@@ -13,18 +13,17 @@ headset test is newer and still being tried by VR volunteers (#10).
 ## Follow along
 
 What's fixed and what's next is kept up to date in the pinned issue
-[#26](https://github.com/Fox3Luck/DCS-Graphics-Optimizer/issues/26). Each beta has a
+[#26](https://github.com/Fox3Luck/DCS-Graphics-Optimizer/issues/26). Each release has a
 [milestone](https://github.com/Fox3Luck/DCS-Graphics-Optimizer/milestones?state=all), and labels show
-where a report stands: **investigating**, **fix in next beta**, **fixed - please confirm**. New betas
-come out at most once a day. Found a problem? [Open an issue](https://github.com/Fox3Luck/DCS-Graphics-Optimizer/issues/new),
+where a report stands: **investigating**, **fix in next release**, **fixed - please confirm**. Found a problem? [Open an issue](https://github.com/Fox3Luck/DCS-Graphics-Optimizer/issues/new),
 or talk to us in the [DCS channel on the Fox3 Discord](https://discord.com/channels/814940459134484511/1571736773682274427).
 
 ## For players
 
 Download `DCSGraphicsOptimizer.exe` and double-click it; there is nothing to install.
 You need Windows 10 or 11, DCS World 2.9 with the free Caucasus map, DCS set to log in
-automatically, and DCS closed. Until the program is code-signed, Windows shows a
-"Windows protected your PC" box the first time: click **More info**, then **Run anyway**.
+automatically, and DCS closed. The program is signed by Fox3 Managed Solutions Inc. If Windows still
+shows a "Windows protected your PC" box the first time, click **More info**, then **Run anyway**.
 
 ### The scorecard
 
