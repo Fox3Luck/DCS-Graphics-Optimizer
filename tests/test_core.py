@@ -1080,3 +1080,26 @@ def test_beta41_review_fixes(tmp_path, monkeypatch):
     b2._still_working = lambda d: True
     b2._follow_handoff(deadline=2_000_000, wait=10)
     assert b2._followed_pids == set() and any("More than one new DCS" in m for m in logs)
+
+
+def test_close_only_a_dcs_from_this_install(tmp_path, monkeypatch):
+    """1.0 review: a claimed DCS is closed only when Windows confirms it is a DCS.exe from this install; one whose
+    path is hidden (running as administrator) or from another install is left alone. The test's own DCS stops
+    counting as ours once it has exited, so a reused process id is never closed."""
+    from types import SimpleNamespace
+    from dcstune import bench
+    exe = tmp_path / "DCS World" / "bin" / "DCS.exe"
+    paths = {11: str(tmp_path / "DCS World" / "bin-mt" / "DCS.exe"),       # same install, the other bin folder
+             12: str(tmp_path / "Other DCS" / "bin-mt" / "DCS.exe"),       # a second install
+             13: None}                                                       # hidden (administrator)
+    monkeypatch.setattr(bench, "dcs_pids", lambda: {11, 12, 13})
+    monkeypatch.setattr(bench, "_process_path", lambda pid: paths[pid])
+    killed = []
+    monkeypatch.setattr(bench.winproc, "run", lambda args, **k: killed.append(int(args[2])))
+    assert bench._kill_pids({11, 12, 13}, exe) == 1 and killed == [11]
+    b = bench.Bench.__new__(bench.Bench)
+    b._followed_pids = set()
+    b._proc = SimpleNamespace(pid=99, poll=lambda: 0)                      # already exited
+    assert b._ours() == set()
+    b._proc = SimpleNamespace(pid=99, poll=lambda: None)                   # still running
+    assert b._ours() == {99}

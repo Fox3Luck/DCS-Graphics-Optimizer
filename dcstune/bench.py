@@ -150,11 +150,48 @@ def dcs_pids() -> set[int] | None:
     return pids
 
 
-def _kill_pids(pids) -> int:
-    """Force-close exactly these DCS processes, and only while their id still belongs to a DCS.exe."""
+def _process_path(pid: int) -> str | None:
+    """The full path of a running process's program, or None when Windows won't say (for example a process
+    running as administrator, seen from a normal one)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return None
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return None
+
+
+def _same_install(path: str | None, exe) -> bool:
+    """True when `path` is a DCS.exe inside the same DCS install as `exe` (bin or bin-mt)."""
+    if not path or exe is None:
+        return False
+    try:
+        p, root = Path(path).resolve(), Path(exe).resolve().parent.parent
+        return p.name.lower() == "dcs.exe" and p.parent.parent == root
+    except Exception:
+        return False
+
+
+def _kill_pids(pids, exe=None) -> int:
+    """Force-close exactly these DCS processes, only while their id still belongs to a DCS.exe and, when the
+    install is known, only when that DCS.exe is from this install. One whose path Windows won't show is left
+    alone (1.0 review: never close a DCS the optimizer can't be sure belongs to the test)."""
     live = dcs_pids() or set()
     n = 0
     for pid in sorted(set(pids) & live):
+        if exe is not None and not _same_install(_process_path(pid), exe):
+            continue
         try:
             winproc.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, creationflags=NO_WINDOW, timeout=30)
             n += 1
@@ -697,7 +734,7 @@ class Bench:
         # A DCS that Steam started for this test still holds the trial settings and would save them over the
         # restored file when it exits (red-team review 2026-11-30): close that one too. Only the exact processes
         # this test started or followed, never another DCS on the PC (re-review of beta 40, 2026-12-01).
-        if self._ours() and _kill_pids(self._ours()):
+        if self._ours() and _kill_pids(self._ours(), getattr(self, "exe", None)):
             self.log("Closing the DCS that Steam started for this test.")
         self.cleanup()
 
@@ -724,8 +761,8 @@ class Bench:
         """The DCS processes this test started (its own) or followed after Steam took over the start."""
         pids = set(getattr(self, "_followed_pids", set()))
         proc = getattr(self, "_proc", None)
-        if proc is not None and getattr(proc, "pid", None):
-            pids.add(proc.pid)
+        if proc is not None and getattr(proc, "pid", None) and proc.poll() is None:
+            pids.add(proc.pid)                     # only while it is still running: never a reused process id
         return pids
 
     def cleanup(self):
@@ -909,7 +946,7 @@ class Bench:
                 done_at = done_at or time.time()
                 if time.time() - done_at > EXIT_GRACE_SEC:         # finished but did not close: close it
                     self.log("  The benchmark finished but DCS did not close by itself; closing it.")
-                    _kill_pids(self._ours())
+                    _kill_pids(self._ours(), getattr(self, "exe", None))
                     time.sleep(5)
                     return True
             elif time.time() > deadline and not self._still_working(deadline):
