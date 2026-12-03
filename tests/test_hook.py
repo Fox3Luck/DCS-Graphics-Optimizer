@@ -424,3 +424,12 @@ def test_normal_finish_puts_the_players_values_back_before_closing(tmp_path, mon
     assert raw["ok"] is True and w.exit
     assert w.opts[-1][1:] == ("shadows", 4)
     assert ("shadows", 1) in [o[1:] for o in w.opts]                 # the trial value was used before that
+
+
+def test_unusual_trial_settings_never_reach_dcs(tmp_path, monkeypatch):
+    """1.0 review: a trial can only set plain names to numbers, booleans or strings."""
+    d = dict(DIRECTIVE, trials=[{"tag": "a", "set": {"shadows": 1, 'x"]=1 --': 2, "clouds": {"t": 1}}}])
+    w, raw, _ = _run(tmp_path, monkeypatch, d)
+    assert raw["ok"] is True
+    assert [o[1] for o in w.opts if o[2] != 4] == ["shadows"] or all(o[1] == "shadows" for o in w.opts)
+    assert any("ignored an unusual trial setting" in m for m in w.log)

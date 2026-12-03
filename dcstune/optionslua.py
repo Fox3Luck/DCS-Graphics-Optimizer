@@ -197,6 +197,10 @@ def list_backups(options_path) -> list[Path]:
     return sorted(Path(options_path).parent.glob(BACKUP_PREFIX + "*"))
 
 
+class SettingsUncertain(RuntimeError):
+    """An interrupted test left settings the optimizer can't confirm are the player's own."""
+
+
 class TrialSession:
     """Guards the player's options.lua while trial settings are written to it.
 
@@ -212,7 +216,11 @@ class TrialSession:
 
     def begin(self) -> None:
         if self.journal.exists():
-            recover(self.path, keep_player_edits=True)
+            got = recover(self.path, keep_player_edits=True)
+            if got in ("missing", "suspect"):
+                # The file may still hold values from the interrupted test: never take it as the new
+                # original without the player looking first (1.0 review).
+                raise SettingsUncertain(got)
         original = self.path.read_bytes()
         atomic_write(self.saved, original)
         atomic_write(self.journal, json.dumps({
@@ -262,12 +270,25 @@ def _player_edits(current: bytes, original: bytes, tried: dict) -> list[str]:
     def flat(data):
         o = Options(data.decode("utf-8", errors="surrogateescape"))
         return {f"{sec}.{k}": v for sec in ("graphics", "VR") for k, v in o.section(sec).items()}
+
+    def norm(v):                # 1 and 1.0 (and "1" from a file) are the same value the test tried
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, str):
+            try:
+                return float(v)
+            except ValueError:
+                return v
+        return v
     try:
         cur, orig = flat(current), flat(original)
+        tried_n = {k: {json.dumps(norm(json.loads(x))) for x in vals} for k, vals in (tried or {}).items()}
     except Exception:           # unreadable file: treat as not edited, restore as before
         return []
     return sorted(k for k, v in cur.items()
-                  if k in orig and v != orig[k] and json.dumps(v) not in tried.get(k, ()))
+                  if k in orig and norm(v) != norm(orig[k]) and json.dumps(norm(v)) not in tried_n.get(k, set()))
 
 
 def _set_aside(journal: Path, why: str) -> None:
@@ -302,6 +323,16 @@ def recover(options_path, keep_player_edits: bool = False) -> str | bool:
     if info.get("original") != path.name + ".dcstune-original":
         _set_aside(journal, "unexpected")
         return "suspect"
+    try:
+        return _restore(path, journal, info, keep_player_edits)
+    except Exception:
+        # Anything unexpected (a file that can't be read, a damaged options.lua): change nothing more, keep
+        # the record, and let the program open (1.0 review).
+        _set_aside(journal, "error")
+        return "suspect"
+
+
+def _restore(path: Path, journal: Path, info: dict, keep_player_edits: bool) -> str:
     saved = path.with_name(info["original"])
     if not saved.exists():
         # The only copy of the player's own settings is gone: do not pretend it was restored, and do not

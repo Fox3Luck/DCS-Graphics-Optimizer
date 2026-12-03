@@ -1124,3 +1124,29 @@ def test_recover_never_loses_or_promotes_settings(tmp_path):
     j.write_text(_json.dumps({"original": saved.name, "sha256": "0" * 64}))
     assert O.recover(opts) == "suspect" and saved.exists()          # hash mismatch: keep the copy, change nothing
     assert O.format_value('a"b\nc\\d') == '"a\\"b\\010c\\\\d"'
+
+
+def test_new_test_waits_when_settings_cannot_be_confirmed(tmp_path):
+    """1.0 re-review: after an interrupted test whose saved original is gone, the next test does not take the
+    current file (which may hold test values) as the new original; it asks the player to check first. The
+    record is set aside, so the following start works normally."""
+    import json as _json, pytest as _p
+    from dcstune import optionslua as O
+    opts = tmp_path / "options.lua"
+    opts.write_text('options = {\n\t["graphics"] = {\n\t\t["shadows"] = 0,\n\t},\n}\n')
+    (tmp_path / O.JOURNAL_NAME).write_text(_json.dumps({"original": "options.lua.dcstune-original", "sha256": "x"}))
+    s = O.TrialSession(opts)
+    with _p.raises(O.SettingsUncertain):
+        s.begin()
+    assert not (tmp_path / "options.lua.dcstune-original").exists()
+    s.begin()                                                   # next time: a normal start
+    assert (tmp_path / "options.lua.dcstune-original").exists()
+    s.end()
+
+
+def test_player_edits_compare_numbers_by_value():
+    """1 and 1.0 are the same value the test tried; only a real change by the player counts (1.0 re-review)."""
+    from dcstune.optionslua import _player_edits
+    orig = b'options = {\n\t["graphics"] = {\n\t\t["shadows"] = 4,\n\t\t["clouds"] = 2,\n\t},\n}\n'
+    cur = b'options = {\n\t["graphics"] = {\n\t\t["shadows"] = 1.0,\n\t\t["clouds"] = 0,\n\t},\n}\n'
+    assert _player_edits(cur, orig, {"graphics.shadows": ["1"]}) == ["graphics.clouds"]

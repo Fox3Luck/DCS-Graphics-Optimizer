@@ -225,6 +225,17 @@ end
 
 local function applyOptions(set)
   if type(set) ~= "table" then return "unchanged" end
+  -- Only plain setting names with simple values ever reach DCS (1.0 review).
+  local clean = {}
+  for k, v in pairs(set) do
+    local tv = type(v)
+    if type(k) == "string" and k:match("^[%w_]+$") and (tv == "number" or tv == "boolean" or tv == "string") then
+      clean[k] = v
+    else
+      L("ignored an unusual trial setting: " .. tostring(k))
+    end
+  end
+  set = clean
   local names, how = {}, nil
   local ok, err = pcall(function()
     local okE, editor = pcall(require, 'optionsEditor')

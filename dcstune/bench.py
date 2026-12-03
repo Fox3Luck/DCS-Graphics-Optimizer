@@ -16,7 +16,7 @@ import time
 from pathlib import Path, PureWindowsPath
 
 from . import winproc
-from .optionslua import TrialSession
+from .optionslua import SettingsUncertain, TrialSession
 from .sysinfo import NO_WINDOW
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -684,7 +684,14 @@ class Bench:
             self.log(f"WARNING: other programs are using {self.other_vram_mb / 1024:.1f} GB{of} of video memory "
                      "before DCS starts. The test continues, but the video memory figures will include them and "
                      "the recommendation may be more cautious than needed. Close them and test again for the best result.")
-        self.session.begin()
+        if dcs_running():                  # checked again right before the settings are saved (1.0 review)
+            raise BenchError("DCS is running. Close it first; DCS Graphics Optimizer never touches a running game.")
+        try:
+            self.session.begin()
+        except SettingsUncertain:
+            raise BenchError("An earlier test was interrupted, and the optimizer can't confirm that your current "
+                             "DCS settings are your own. Open DCS and check your graphics settings (or press "
+                             "Undo last change to go back to a backup), then press Test again.")
         self._cleaned = self._stopped = False
         with _open_lock:
             _open_benches.add(self)
