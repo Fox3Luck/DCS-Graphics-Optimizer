@@ -56,17 +56,24 @@ def add(p: Path) -> dict | None:
     if text is not None and any(_ON.match(line) for line in text.splitlines()):
         return None
     nl = "\r\n" if text and "\r\n" in text else "\n"
-    backup = None
     if text is None:
         p.parent.mkdir(parents=True, exist_ok=True)
-        new = MARK + nl + SETTING + nl
-    else:
-        backup = p.with_name(f"autoexec.cfg.dcsgo-{time.strftime('%Y%m%d-%H%M%S')}.bak")
-        shutil.copy2(p, backup)
-        new = text + ("" if not text or text.endswith(("\n", "\r")) else nl) + MARK + nl + SETTING + nl
-    _write(p, new)
-    return {"created": text is None, "backup": backup.name if backup else None,
-            "at": time.strftime("%Y-%m-%d %H:%M")}
+        try:      # create only: a file that appeared in the meantime is never overwritten (red-team)
+            with open(p, "xb") as f:
+                f.write((MARK + nl + SETTING + nl).encode("utf-8"))
+        except FileExistsError:
+            return add(p)
+        return {"created": True, "backup": None, "at": time.strftime("%Y-%m-%d %H:%M")}
+    backup = p.with_name(f"autoexec.cfg.dcsgo-{time.strftime('%Y%m%d-%H%M%S')}.bak")
+    shutil.copy2(p, backup)
+    _write(p, text + ("" if not text or text.endswith(("\n", "\r")) else nl) + MARK + nl + SETTING + nl)
+    return {"created": False, "backup": backup.name, "at": time.strftime("%Y-%m-%d %H:%M")}
+
+
+def has_ours(p: Path) -> bool:
+    """Are this tool's two lines in the file?"""
+    lines = [line.strip() for line in (_read(p) or "").splitlines()]
+    return any(a == MARK and b == SETTING for a, b in zip(lines, lines[1:]))
 
 
 def remove(p: Path, state: dict | None) -> bool:

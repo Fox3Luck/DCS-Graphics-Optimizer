@@ -187,18 +187,53 @@ def test_hud_is_not_added_when_it_was_not_offered(tmp_path, monkeypatch):
     assert not autoexec.path(tmp_path).exists()
 
 
-def test_hud_after_settings_were_applied_and_undo_takes_both_back(tmp_path, monkeypatch):
+def test_undo_after_a_later_hud_step_takes_out_only_the_line(tmp_path, monkeypatch):
     eng = _engine(tmp_path, monkeypatch, {"before": {}, "hud_tip": True,
                                          "changes": {"graphics.shadows": 2},
                                          "change_list": [{"key": "graphics.shadows"}]})
     opts = tmp_path / "Config" / "options.lua"
     original = opts.read_bytes()
     eng.apply()
-    assert opts.read_bytes() != original
-    time.sleep(0.01)
-    eng.apply(hud=True)            # the settings are already applied: only the line is added
-    assert autoexec.is_on(autoexec.path(tmp_path))
-    eng.undo()
-    assert opts.read_bytes() == original and not autoexec.path(tmp_path).exists()
-    rep = eng._report()
-    assert "applied" not in rep and "hud_applied" not in rep
+    applied = opts.read_bytes()
+    eng.apply(hud=True)                       # a second, later step
+    assert "out of autoexec.cfg" in eng.undo()
+    assert opts.read_bytes() == applied and not autoexec.path(tmp_path).exists()
+    assert eng.undo() == "Your previous settings are back." and opts.read_bytes() == original
+
+
+def test_settings_and_line_together_undo_together(tmp_path, monkeypatch):
+    eng = _engine(tmp_path, monkeypatch, {"before": {}, "hud_tip": True,
+                                         "changes": {"graphics.shadows": 2},
+                                         "change_list": [{"key": "graphics.shadows"}]})
+    opts = tmp_path / "Config" / "options.lua"
+    original = opts.read_bytes()
+    eng.apply(hud=True)
+    assert autoexec.has_ours(autoexec.path(tmp_path))
+    assert eng.undo() == "Your previous settings are back."
+    assert opts.read_bytes() == original and not autoexec.path(tmp_path).exists() and eng._hud_state() is None
+
+
+def test_line_the_player_already_has_is_not_claimed(tmp_path, monkeypatch):
+    eng = _engine(tmp_path, monkeypatch, {"before": {}, "hud_tip": True})
+    p = autoexec.path(tmp_path)
+    p.write_text("HUD_MFD_after_DLSS = true\n")
+    assert "already on" in eng.apply(hud=True)
+    assert "hud_applied" not in eng._report() and eng._hud_state() is None
+    assert p.read_text() == "HUD_MFD_after_DLSS = true\n"
+
+
+def test_create_never_overwrites_a_file_that_appeared(tmp_path, monkeypatch):
+    p = autoexec.path(tmp_path)
+    p.parent.mkdir()
+    real_read = autoexec._read
+    calls = []
+
+    def racy(path):                 # first look: missing; then the player's file is there
+        calls.append(1)
+        if len(calls) == 1:
+            path.write_text("mine = 1\n")
+            return None
+        return real_read(path)
+    monkeypatch.setattr(autoexec, "_read", racy)
+    state = autoexec.add(p)
+    assert state["created"] is False and p.read_text().startswith("mine = 1\n") and autoexec.has_ours(p)

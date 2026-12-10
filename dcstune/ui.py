@@ -289,7 +289,7 @@ class Engine:
                 "machine": machine,
                 "settings": fit,
                 "vr": bool(flat.get("VR.enable")), "recovered": self.recovered,
-                "can_undo": bool(list_backups(self.profile["options"])) or bool((self._report() or {}).get("hud_applied")),
+                "can_undo": bool(list_backups(self.profile["options"])) or bool(self._hud_state()),
                 "report": self._report()}
 
     def _scene_card(self) -> dict:
@@ -422,7 +422,15 @@ class Engine:
                           change_list=optimize.describe_changes(flat, rec["changes"], vendor, mdl, base_ms))
         from . import autoexec
         final = dict(flat, **(rec["changes"] if rec else {}))
-        if autoexec.uses_upscaler(final) and not autoexec.is_on(autoexec.path(self.profile["path"])):
+        hud_file = autoexec.path(self.profile["path"])
+        hud_state = self._hud_state()
+        if hud_state and not autoexec.has_ours(hud_file):
+            self._set_hud_state(None)       # the player took it out by hand
+            hud_state = None
+        if hud_state:
+            # Added after an earlier test: the new report still knows, so Undo can take it out (red-team).
+            report["hud_applied"] = dict(hud_state, later=True)
+        elif autoexec.uses_upscaler(final) and not autoexec.is_on(hud_file):
             report["hud_tip"] = True        # offered as its own checkbox, never applied without it (#68)
         report["overall_before"] = rate.overall(machine, report["before"])
         if "after" in report:
@@ -479,10 +487,16 @@ class Engine:
         hud_msg = ""
         if do_hud:
             state = autoexec.add(autoexec.path(self.profile["path"]))
-            rep["hud_applied"] = state or {"created": False, "already": True,
-                                           "at": time.strftime("%Y-%m-%d %H:%M")}
-            hud_msg = (" The HUD and MFDs are now drawn after upscaling (one line in DCS's Config\\autoexec.cfg"
-                       + (", which was backed up first" if state and state.get("backup") else "") + ").")
+            if state:
+                # Added in a later step than the settings: Undo then takes out only the line (red-team).
+                state["later"] = not do_settings or not saved
+                rep["hud_applied"] = state
+                self._set_hud_state(state)
+                hud_msg = (" The HUD and MFDs are now drawn after upscaling (one line in DCS's Config\\autoexec.cfg"
+                           + (", which was backed up first" if state.get("backup") else "") + ").")
+            else:     # the player had already switched it on: nothing of ours to take out later
+                rep.pop("hud_tip", None)
+                hud_msg = " The HUD and MFD line was already on in autoexec.cfg, so nothing was added."
         atomic_write(rp, json.dumps(rep, indent=1).encode())
         if not saved:
             return hud_msg.strip()
@@ -492,6 +506,15 @@ class Engine:
                     f"differ a little from the report. Your previous settings are kept as {saved.name}." + hud_msg)
         return f"Applied. Your previous settings are kept as {saved.name}." + hud_msg
 
+    def _hud_state(self) -> dict | None:
+        from . import prefs
+        st = prefs.get_pref(self.profile, "hud_line")
+        return st if isinstance(st, dict) else None
+
+    def _set_hud_state(self, state: dict | None) -> None:
+        from . import prefs
+        prefs.set_pref(self.profile, "hud_line", state)
+
     def undo(self) -> str:
         from .bench import dcs_running
         from .optionslua import atomic_write, list_backups
@@ -499,20 +522,23 @@ class Engine:
         if dcs_running():
             raise RuntimeError("Close DCS first. It overwrites its settings file when it exits.")
         rep = self._report()
-        hud = (rep or {}).get("hud_applied")
-        if hud and not rep.get("applied"):
-            # Only the HUD and MFD line was added since the last test (#68): take just that out.
+        hud = (rep or {}).get("hud_applied") or self._hud_state()
+        if hud and (hud.get("later") or not (rep or {}).get("applied")):
+            # The HUD and MFD line was the last change (#68): take out just that line.
             autoexec.remove(autoexec.path(self.profile["path"]), hud)
-            rep.pop("hud_applied", None)
-            atomic_write(self.report_path(), json.dumps(rep, indent=1).encode())
+            self._set_hud_state(None)
+            if rep is not None:
+                rep.pop("hud_applied", None)
+                atomic_write(self.report_path(), json.dumps(rep, indent=1).encode())
             return "The HUD and MFD line is out of autoexec.cfg again. Your graphics settings were not changed."
         backups = list_backups(self.profile["options"])
         if not backups:
             raise RuntimeError("No earlier settings saved by DCS Graphics Optimizer were found.")
+        if hud:        # applied together with the settings: the line goes first, before anything is restored
+            autoexec.remove(autoexec.path(self.profile["path"]), hud)
+            self._set_hud_state(None)
         atomic_write(Path(self.profile["options"]), backups[-1].read_bytes())
         backups[-1].unlink()
-        if hud:
-            autoexec.remove(autoexec.path(self.profile["path"]), hud)
         if rep and (rep.pop("applied", None) or hud):
             rep.pop("skipped", None)
             rep.pop("hud_applied", None)

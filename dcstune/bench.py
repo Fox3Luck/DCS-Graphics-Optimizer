@@ -307,6 +307,7 @@ class GpuSampler:
         # an unlocked or undervolted processor runs well above the speed its name says.
         self.cpu: list[tuple[float, float]] = []
         self._cpu_proc = None
+        self._cpu_lock = threading.Lock()
         self._cpu_thread = threading.Thread(target=self._cpu_loop, daemon=True) if os.name == "nt" else None
         self._thread = threading.Thread(target=self._loop, args=(interval,), daemon=True)
         # DCSTUNE_NO_NVSMI: testing switch to exercise the AMD/Intel counter path on an NVIDIA PC
@@ -371,6 +372,10 @@ class GpuSampler:
         # Processor speed as a percentage of its rated speed (above 100 with turbo; it falls when
         # Windows or the firmware slows the processor to cool it). Read through the WMI class,
         # whose names are never translated (#21).
+        recent = [p for t, p in self.cpu[-3:] if time.time() - t <= 10]
+        if recent:                          # the speed sampler already has it: no extra PowerShell (red-team)
+            row["cpu_speed"] = recent[-1]
+            return row
         out = winproc.run(["powershell", "-NoProfile", "-Command",
                            "$p = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter \"Name='_Total'\" "
                            "-ErrorAction SilentlyContinue).PercentProcessorPerformance; "
@@ -416,22 +421,40 @@ class GpuSampler:
 
     # One PowerShell for the whole run, not one per sample: starting PowerShell every few seconds would
     # take processor time from DCS while it is being measured. Read through the WMI class, whose names
-    # are never translated (#21); invariant culture because a German Windows writes "137,0".
-    CPU_LOOP = ("$ErrorActionPreference = 'SilentlyContinue'; while ($true) { "
+    # are never translated (#21); invariant culture because a German Windows writes "137,0". The loop
+    # stops by itself when this program is gone, and after 3 hours at most, so it can never be left
+    # running (red-team 8650500ecb1f).
+    CPU_LOOP = ("$ErrorActionPreference = 'SilentlyContinue'; $end = (Get-Date).AddHours(3); "
+                "while ((Get-Process -Id {pid}) -and (Get-Date) -lt $end) {{ "
                 "$p = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter \"Name='_Total'\")"
                 ".PercentProcessorPerformance; "
-                "[Console]::Out.WriteLine([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F0}', $p)); "
-                "[Console]::Out.Flush(); Start-Sleep -Seconds 3 }")
+                "[Console]::Out.WriteLine([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{{0:F0}}', $p)); "
+                "[Console]::Out.Flush(); Start-Sleep -Seconds 3 }}")
+
+    def _stop_cpu(self):
+        with self._cpu_lock:
+            proc = self._cpu_proc
+        if proc:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
 
     def _cpu_loop(self):
         try:
-            self._cpu_proc = winproc.popen(["powershell", "-NoProfile", "-Command", self.CPU_LOOP],
-                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                           stdin=subprocess.DEVNULL, text=True, errors="replace",
-                                           creationflags=NO_WINDOW)
-            if self._stop.is_set():            # the run ended while PowerShell was starting
-                self._cpu_proc.kill()
-                return
+            # Full path: a powershell.exe in the program's folder or on PATH is never run (red-team).
+            exe = os.path.join(winproc._windows_dir(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            with self._cpu_lock:
+                if self._stop.is_set():
+                    return
+                self._cpu_proc = winproc.popen([exe, "-NoProfile", "-Command", self.CPU_LOOP.format(pid=os.getpid())],
+                                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                               stdin=subprocess.DEVNULL, text=True, errors="replace",
+                                               creationflags=NO_WINDOW)
             for line in self._cpu_proc.stdout:
                 if self._stop.is_set():
                     break
@@ -443,6 +466,9 @@ class GpuSampler:
                     self.cpu.append((time.time(), pct))
         except Exception:
             pass
+        finally:
+            if self._stop.is_set():
+                self._stop_cpu()
 
     def cpu_between(self, t0: float, t1: float) -> float | None:
         """The processor's typical speed (% of rated) while a scene was timed; None with no sample."""
@@ -467,16 +493,10 @@ class GpuSampler:
 
     def __exit__(self, *exc):
         self._stop.set()
+        self._stop_cpu()                 # first: nothing below may keep PowerShell waiting
         self._thread.join(timeout=15)
-        proc = self._cpu_proc
-        if proc:
-            try:
-                proc.kill()
-                proc.wait(timeout=10)
-            except Exception:
-                pass
         if self._cpu_thread:
-            self._cpu_thread.join(timeout=15)
+            self._cpu_thread.join(timeout=10)
         if self._load_thread:
             self._load_thread.join(timeout=25)
         if self._heat_thread:
