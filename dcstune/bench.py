@@ -332,7 +332,7 @@ class GpuSampler:
         # knows the English counter names, which Windows translates in other languages (#21),
         # so when it finds nothing the same counters are read through their WMI classes,
         # whose names are never translated.
-        out = winproc.run(["powershell", "-NoProfile", "-Command",
+        out = winproc.run([winproc.powershell(), "-NoProfile", "-Command",
                            "$c = (Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage','\\GPU Engine(*engtype_3D)\\Utilization Percentage' "
                            "-ErrorAction SilentlyContinue).CounterSamples; "
                            "$m = ($c | ? Path -like '*dedicated usage' | Measure-Object CookedValue -Maximum).Maximum / 1MB; "
@@ -376,7 +376,7 @@ class GpuSampler:
         if recent:                          # the speed sampler already has it: no extra PowerShell (red-team)
             row["cpu_speed"] = recent[-1]
             return row
-        out = winproc.run(["powershell", "-NoProfile", "-Command",
+        out = winproc.run([winproc.powershell(), "-NoProfile", "-Command",
                            "$p = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter \"Name='_Total'\" "
                            "-ErrorAction SilentlyContinue).PercentProcessorPerformance; "
                            "[string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F0}', $p)"],
@@ -447,7 +447,7 @@ class GpuSampler:
     def _cpu_loop(self):
         try:
             # Full path: a powershell.exe in the program's folder or on PATH is never run (red-team).
-            exe = os.path.join(winproc._windows_dir(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            exe = winproc.powershell()
             with self._cpu_lock:
                 if self._stop.is_set():
                     return
@@ -590,7 +590,7 @@ def other_load(loads: list[tuple[str, float]]) -> float:
 def vr_process_loads() -> list[tuple[str, float]]:
     """Graphics card 3D load per program right now, from Windows' own counters (the WMI class,
     whose names are never translated, #21)."""
-    out = winproc.run(["powershell", "-NoProfile", "-Command",
+    out = winproc.run([winproc.powershell(), "-NoProfile", "-Command",
                           "Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue | "
                           "? Name -like '*engtype_3D' | Group-Object { ($_.Name -split '_')[1] } | % { "
                           "$p = Get-Process -Id ([int]$_.Name) -ErrorAction SilentlyContinue; "
@@ -602,7 +602,7 @@ def vr_process_loads() -> list[tuple[str, float]]:
 
 def vr_process_vram() -> list[tuple[str, float]]:
     """Video memory (MB) each program holds right now, from Windows' own counters (WMI, #21)."""
-    out = winproc.run(["powershell", "-NoProfile", "-Command",
+    out = winproc.run([winproc.powershell(), "-NoProfile", "-Command",
                           "Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction SilentlyContinue | "
                           "Group-Object { ($_.Name -split '_')[1] } | % { "
                           "$p = Get-Process -Id ([int]$_.Name) -ErrorAction SilentlyContinue; "

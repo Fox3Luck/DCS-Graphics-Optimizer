@@ -67,6 +67,14 @@ def _windows_dir() -> str:
     return os.environ.get("SystemRoot") or r"C:\Windows"
 
 
+def powershell() -> str:
+    """PowerShell by its full path in System32. A bare "powershell" lets Windows look in the
+    program's own folder first (often Downloads), so a file planted there would run (red-team 4a32192e44a5)."""
+    if os.name != "nt":
+        return "powershell"
+    return os.path.join(_windows_dir(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def restart_through_explorer() -> bool:
     """Called once at start-up of the packaged app. True means a clean copy was started and
     this one should exit. Never restarts twice in a row (no loop if Explorer has it too)."""

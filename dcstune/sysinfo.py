@@ -200,7 +200,7 @@ def collect() -> dict:
         # "-ExecutionPolicy Bypass". Commands are not covered by that policy. The path goes through
         # the environment so a quote in the user name cannot break the command.
         proc = winproc.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _PS_RUN],
+            [winproc.powershell(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _PS_RUN],
             capture_output=True, timeout=150, creationflags=NO_WINDOW,  # the settings search can add 25 s
             env=dict(os.environ, DCSTUNE_SYSINFO_PS=str(script)))
     # UTF-8 both ways: folder names with accents (C:\Users\José) must survive, and a byte the
