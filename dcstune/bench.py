@@ -303,6 +303,11 @@ class GpuSampler:
         self.heat: list[dict] = []
         self._heat_thread = threading.Thread(target=self._heat_loop, daemon=True) if heat else None
         self.samples: list[tuple[float, float]] = []      # (time, load %), to match to scenes
+        # Processor speed as a percentage of its rated speed, every few seconds of every run (#67):
+        # an unlocked or undervolted processor runs well above the speed its name says.
+        self.cpu: list[tuple[float, float]] = []
+        self._cpu_proc = None
+        self._cpu_thread = threading.Thread(target=self._cpu_loop, daemon=True) if os.name == "nt" else None
         self._thread = threading.Thread(target=self._loop, args=(interval,), daemon=True)
         # DCSTUNE_NO_NVSMI: testing switch to exercise the AMD/Intel counter path on an NVIDIA PC
         self._nvidia = None if os.environ.get("DCSTUNE_NO_NVSMI") else shutil.which("nvidia-smi")
@@ -409,6 +414,41 @@ class GpuSampler:
             except Exception:
                 pass
 
+    # One PowerShell for the whole run, not one per sample: starting PowerShell every few seconds would
+    # take processor time from DCS while it is being measured. Read through the WMI class, whose names
+    # are never translated (#21); invariant culture because a German Windows writes "137,0".
+    CPU_LOOP = ("$ErrorActionPreference = 'SilentlyContinue'; while ($true) { "
+                "$p = (Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Filter \"Name='_Total'\")"
+                ".PercentProcessorPerformance; "
+                "[Console]::Out.WriteLine([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F0}', $p)); "
+                "[Console]::Out.Flush(); Start-Sleep -Seconds 3 }")
+
+    def _cpu_loop(self):
+        try:
+            self._cpu_proc = winproc.popen(["powershell", "-NoProfile", "-Command", self.CPU_LOOP],
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                           stdin=subprocess.DEVNULL, text=True, errors="replace",
+                                           creationflags=NO_WINDOW)
+            if self._stop.is_set():            # the run ended while PowerShell was starting
+                self._cpu_proc.kill()
+                return
+            for line in self._cpu_proc.stdout:
+                if self._stop.is_set():
+                    break
+                try:
+                    pct = float(line.strip())
+                except ValueError:
+                    continue
+                if 10 <= pct <= 400:          # 0 = no reading yet; anything else here is not a speed
+                    self.cpu.append((time.time(), pct))
+        except Exception:
+            pass
+
+    def cpu_between(self, t0: float, t1: float) -> float | None:
+        """The processor's typical speed (% of rated) while a scene was timed; None with no sample."""
+        vals = sorted(p for t, p in self.cpu if t0 <= t <= t1 + 1)
+        return vals[len(vals) // 2] if vals else None
+
     def busy_between(self, t0: float, t1: float) -> int | None:
         """Average graphics card load (%) while a scene was timed; None with too few samples.
         The scene's times are whole seconds, so the window is widened by one second."""
@@ -417,6 +457,8 @@ class GpuSampler:
 
     def __enter__(self):
         self._thread.start()
+        if self._cpu_thread:
+            self._cpu_thread.start()
         if self._load_thread:
             self._load_thread.start()
         if self._heat_thread:
@@ -426,6 +468,15 @@ class GpuSampler:
     def __exit__(self, *exc):
         self._stop.set()
         self._thread.join(timeout=15)
+        proc = self._cpu_proc
+        if proc:
+            try:
+                proc.kill()
+                proc.wait(timeout=10)
+            except Exception:
+                pass
+        if self._cpu_thread:
+            self._cpu_thread.join(timeout=15)
         if self._load_thread:
             self._load_thread.join(timeout=25)
         if self._heat_thread:
@@ -840,6 +891,7 @@ class Bench:
             w0, w1 = sc.pop("w0", None), sc.pop("w1", None)
             if w0 and w1:
                 sc["gpu_busy"] = gpu.busy_between(w0, w1)
+                sc["cpu_speed_pct"] = gpu.cpu_between(w0, w1)
         result["vram_peak_mb"] = round(gpu.peak_mb) or None
         result["vram_other_mb"] = round(self.other_vram_mb)      # already in use before DCS started
         result["gpu_util_avg"] = round(sum(gpu.util) / len(gpu.util)) if gpu.util else None

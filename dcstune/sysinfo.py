@@ -147,7 +147,7 @@ $pimax = ''
 $pp = Join-Path $env:LOCALAPPDATA 'Pimax\runtime\profile.json'
 if (Test-Path $pp) { $pimax = [string](Get-Content $pp -Raw) }
 $vr = @{ runtime=[string](Get-ItemProperty "HKLM:\$xr").ActiveRuntime; layers=$layers; pimax_profile=$pimax }
-@{ cpu=$cpu.Name.Trim(); cores=$cpu.NumberOfCores; vr=$vr;
+@{ cpu=$cpu.Name.Trim(); cores=$cpu.NumberOfCores; cpu_mhz=$cpu.MaxClockSpeed; vr=$vr;
    ram_gb=[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB);
    gpus=$gpus; installs=$installs; profiles=$profiles;
    dcs_running=[bool](Get-Process DCS,DCS_server -ErrorAction SilentlyContinue) } | ConvertTo-Json -Depth 5 -Compress

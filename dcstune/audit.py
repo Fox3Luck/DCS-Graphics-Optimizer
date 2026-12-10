@@ -16,9 +16,14 @@ from . import vr as V
 SCHEMA = "dcsgo-audit/1"
 # Values from the headset software that describe rendering. Body measurements (eye distance) are left out.
 PIMAX_KEYS = ("pixels_per_display_pixel_rate", "enable_foveated_rendering", "gpu_upscaling_sharpness")
-RESULT_KEYS = ("id", "kind", "duration_min", "runs", "target_fps", "goal_chosen", "target_reached", "keep_current", "disturbed",
+RESULT_KEYS = ("id", "kind", "duration_min", "runs", "target_fps", "goal_chosen", "fps_cap", "target_reached", "keep_current", "disturbed",
                "vr", "vr_skipped", "before_result", "after_result", "changes", "costs",
                "overall_before", "overall_after")
+
+
+def _measured_mhz(info: dict):
+    from .rate import measured_cpu_mhz
+    return measured_cpu_mhz(info)
 
 
 def _stem(path) -> str:
@@ -53,6 +58,7 @@ def build(info: dict, options: dict, report: dict, install: dict | None = None) 
         "schema": SCHEMA, "tool_version": __version__, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "hardware": {
             "cpu": info.get("cpu"), "cores": info.get("cores"), "ram_gb": info.get("ram_gb"),
+            "cpu_rated_mhz": info.get("cpu_mhz"), "cpu_measured_mhz": _measured_mhz(info),       # #67
             "gpu": _gpu(info.get("gpu")),                                  # the one driving the display
             "gpus": [_gpu(g) for g in info.get("gpus") or []],
         },

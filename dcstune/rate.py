@@ -110,6 +110,9 @@ def hardware_summary(info: dict, options: dict | None = None) -> list[dict]:
             ("Video memory", f"{(gpu.get('vram_mb') or 0) / 1024:.0f} GB" if gpu.get("vram_mb") else "unknown"),
             ("Processor", (info.get("cpu") or "unknown")
              + (f" ({info['cores']} cores)" if info.get("cores") else "")),
+            *([("Processor speed", _ghz(measured_cpu_mhz(info)) + " while DCS ran"
+                + (f" (rated {_ghz(info['cpu_mhz'])})" if isinstance(info.get("cpu_mhz"), (int, float)) and info["cpu_mhz"] > 0 else ""))]
+              if measured_cpu_mhz(info) else []),
             ("Memory", f"{info.get('ram_gb')} GB" if info.get("ram_gb") else "unknown"),
             ("Display", f"{gpu['width']} x {gpu['height']} at {gpu.get('refresh') or '?'} Hz" if gpu.get("width") else "unknown")]
     o = options or {}
@@ -146,10 +149,43 @@ def flat_options(opts) -> dict:
     return out
 
 
+SPEED_MARGIN = 0.08           # measured speed this far from the table's assumption changes the rating (#67)
+SPEED_LIMITS = (0.7, 1.4)     # and by no more than this
+
+
+def measured_cpu_mhz(info: dict) -> int | None:
+    """The processor speed measured while DCS ran in this profile's last test (#67), if it was
+    measured on this same processor."""
+    m = info.get("cpu_measured")
+    if isinstance(m, dict) and m.get("cpu") == info.get("cpu") and isinstance(m.get("mhz"), (int, float)) \
+            and 400 <= m["mhz"] <= 9000:
+        return int(m["mhz"])
+    return None
+
+
+def _ghz(mhz) -> str:
+    return f"{mhz / 1000:.1f} GHz"
+
+
+def cpu_rating(info: dict) -> tuple[int, bool, str]:
+    """(score, known, note) for the processor. Chips whose table entry says what speed it assumes
+    are rated by the speed measured while DCS ran, when the two differ clearly (#67)."""
+    name = info.get("cpu")
+    c, known = M.tier_score("cpu", name)
+    mhz, ref = measured_cpu_mhz(info), M.tier_speed("cpu", name)
+    if mhz and ref and abs(mhz / ref - 1) >= SPEED_MARGIN:
+        c = max(1, min(100, round(c * max(SPEED_LIMITS[0], min(SPEED_LIMITS[1], mhz / ref)))))
+        return c, known, (f" (rated by the {_ghz(mhz)} measured while DCS ran, where this model usually "
+                          f"runs at about {_ghz(ref)})")
+    if mhz and not known:
+        return c, known, f" (not in our table yet, estimated; it ran at {_ghz(mhz)} while DCS ran)"
+    return c, known, "" if known else " (not in our table yet, estimated)"
+
+
 def rate_machine(info: dict) -> dict:
     gpu = info.get("gpu") or {}
     g, g_known = M.tier_score("gpu", gpu.get("name"))
-    c, c_known = M.tier_score("cpu", info.get("cpu"))
+    c, c_known, c_note = cpu_rating(info)
     ram = info.get("ram_gb") or 0
     vram = (gpu.get("vram_mb") or 0) / 1024
     ram_score = 100 if ram >= 60 else 85 if ram >= 32 else 45 if ram >= 16 else 15
@@ -159,7 +195,7 @@ def rate_machine(info: dict) -> dict:
         f"Graphics card: {gpu.get('name', 'unknown')} ({vram:.0f} GB) - {_word(g)}"
         + ("" if g_known else " (not in our table yet, estimated)"),
         f"Processor: {info.get('cpu', 'unknown')} - {_word(c)} speed per core, which is what limits DCS, multithreaded version included"
-        + ("" if c_known else " (not in our table yet, estimated)"),
+        + c_note,
         f"Memory: {ram} GB - " + ("plenty" if ram >= 60 else "good" if ram >= 32 else
                                   "tight for DCS; 32 GB or more avoids stutter" if ram >= 16 else "too little for DCS"),
     ]

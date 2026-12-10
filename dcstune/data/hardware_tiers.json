@@ -1,5 +1,5 @@
 {
-  "_comment": "Rough 0-100 capability estimates for DCS. First matching regex wins (case-insensitive). gpu: raster power. cpu: single-thread speed, which is what limits DCS. These seed the instant rating only; a measured benchmark overrides them. Laptop chips come first: they share names with desktop cards but are much slower (a laptop RTX 4090 is close to a desktop RTX 4070 Ti).",
+  "_comment": "Rough 0-100 capability estimates for DCS. First matching regex wins (case-insensitive). gpu: raster power. cpu: single-thread speed, which is what limits DCS. These seed the instant rating only; a measured benchmark overrides them. Laptop chips come first: they share names with desktop cards but are much slower (a laptop RTX 4090 is close to a desktop RTX 4070 Ti). An optional third cpu value is the speed in MHz (all cores busy) that the score assumes: for those chips the score follows the speed measured while DCS runs, since they are often run well above stock (#67: an E5-2697 v3 held 3.6 GHz on all 14 cores). Haswell and Broadwell Xeons are about a 4790K per core at the same speed.",
   "gpu": [
     ["RTX 5090 Laptop", 70], ["RTX 4090 Laptop", 66], ["RTX 5080 Laptop", 62], ["RTX 4080 Laptop", 58],
     ["RTX 5070 Ti Laptop", 52], ["RTX 3080 Ti Laptop", 48], ["RTX 3080 Laptop", 44], ["RTX 5070 Laptop", 42],
@@ -22,6 +22,7 @@
     ["Radeon\\(TM\\) Graphics|UHD Graphics|Iris", 4]
   ],
   "cpu": [
+    ["E5-26\\d\\d[LWA]? v4", 23, 3100], ["E5-26\\d\\d[LWA]? v3", 22, 3100],
     ["9800X3D|9950X3D|9900X3D", 100], ["7800X3D|7950X3D|7900X3D", 90], ["Ultra 9 285|Ultra 7 265", 86],
     ["14900|13900", 88], ["14700|13700", 84], ["9950X|9900X|9700X|9600X", 84], ["14600|13600", 80],
     ["7950X|7900X|7700X|7700|7600", 78], ["5800X3D|5700X3D", 76], ["12900", 76], ["12700", 73], ["12600|12400", 68],

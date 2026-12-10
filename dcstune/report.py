@@ -96,7 +96,18 @@ def _meta(rep: dict) -> str:
 GPU_BOUND, CPU_BOUND = 92, 75
 
 
-def _limit(busy) -> str:
+AT_CAP = 0.97      # as optimize.AT_CAP: this close to the test's frame limit means "at least", not "exactly"
+
+
+def _capped(sc: dict, cap) -> bool:
+    """Did this scene run at the test's frame limit? Then the graphics card was waiting for the
+    limit, not working flat out, and its busy figure says nothing about the hardware (#66)."""
+    return bool(cap) and (sc.get("avg_fps") or 0) >= cap * AT_CAP
+
+
+def _limit(busy, capped: bool = False) -> str:
+    if capped:
+        return "the test's frame limit"
     if busy is None:
         return ""
     if busy >= GPU_BOUND:
@@ -106,23 +117,29 @@ def _limit(busy) -> str:
     return "both about equally"
 
 
-def _limits(res: dict) -> list[str]:
+def _limits(res: dict, cap=None) -> list[str]:
     """What held the frame rate back in each scene of the player's own settings (#31). The test
-    switches vertical sync off and lifts the frame cap, so a graphics card that is not kept
-    busy is waiting for the processor (DCS's simulation and the work of preparing each frame)."""
-    scenes = [sc for sc in res.get("scenes") or [] if sc.get("gpu_busy") is not None]
+    switches vertical sync off and limits the frame rate to twice the goal, so below that limit
+    a graphics card that is not kept busy is waiting for the processor (DCS's simulation and the
+    work of preparing each frame). A scene that ran at the limit is held back by the limit (#66)."""
+    scenes = [sc for sc in res.get("scenes") or [] if sc.get("gpu_busy") is not None or _capped(sc, cap)]
     if not scenes:
         return []
     h = ['<h3>What limits your frame rate</h3><div class="scroll"><table><tr><th>Scene</th>'
          '<th>Graphics card busy</th><th>Held back by</th></tr>']
     for sc in scenes:
+        busy = f'{sc["gpu_busy"]}%' if sc.get("gpu_busy") is not None else ""
         h.append(f'<tr><td>{e(SCENE_LABELS.get(sc.get("name"), str(sc.get("name"))))}</td>'
-                 f'<td>{sc["gpu_busy"]}%</td><td>{e(_limit(sc["gpu_busy"]))}</td></tr>')
+                 f'<td>{busy}</td><td>{e(_limit(sc.get("gpu_busy"), _capped(sc, cap)))}</td></tr>')
     h.append("</table></div>")
     worst = min(scenes, key=lambda sc: sc.get("p1_low_fps") or 1e9)
-    which = _limit(worst["gpu_busy"])
+    which = _limit(worst.get("gpu_busy"), _capped(worst, cap))
     where = e(SCENE_LABELS.get(worst.get("name"), str(worst.get("name"))).lower())
-    if which == "graphics card":
+    if which == "the test's frame limit":
+        h.append(f'<p class="meta">Even the slowest scene ({where}) ran at the test\'s limit of {cap:.0f} FPS, so '
+                 'neither the graphics card nor the processor was working flat out. Your PC has room to spare '
+                 'at these settings.</p>')
+    elif which == "graphics card":
         h.append(f'<p class="meta">In the slowest scene ({where}) your graphics card is working flat out. Graphics '
                  'settings such as resolution and upscaling, shadows and clouds are what move your frame rate; a '
                  'faster processor would not help much.</p>')
@@ -131,15 +148,35 @@ def _limits(res: dict) -> list[str]:
                  'Lowering picture quality will not help much there; settings that add things to draw (visibility '
                  'range, civilian traffic, trees and scenery detail) ease it. Busy multiplayer servers and detailed '
                  'aircraft add more processor work, so expect lower frame rates there than in this test.</p>')
-    else:
+    elif which:
         h.append(f'<p class="meta">In the slowest scene ({where}) the graphics card and the processor are both near '
                  'their limit, so lowering either kind of setting helps a little.</p>')
     return h
 
 
+def cap_note(rep: dict) -> str:
+    """When the player's own settings ran at the test's frame limit in most scenes, say what that
+    means for the rest of the report (#66): the per-setting costs could not be timed (a setting
+    that changes nothing below the limit measures as free) and the busy figures show the limit."""
+    cap = rep.get("fps_cap")
+    scenes = (rep.get("before_result") or {}).get("scenes") or []
+    at = [sc for sc in scenes if _capped(sc, cap)]
+    if not cap or not scenes or len(at) * 2 < len(scenes):
+        return ""
+    where = "the headset's refresh rate" if rep.get("vr") else "the test's frame limit"
+    many = "every scene" if len(at) == len(scenes) else f"{len(at)} of the {len(scenes)} scenes"
+    est = any(c.get("cost_basis") == "estimate" for c in rep.get("change_list") or [])
+    return (f'<p class="note">Your current settings ran at {where} ({cap:.0f} FPS) in {many}. That is good news: '
+            'this PC has room to spare. It also means '
+            + ('the costs in the table below are estimates, because a change can\'t be timed when the frame rate '
+               'is already at the limit, and ' if est else '')
+            + 'the graphics card busy figures reflect the limit, not what your hardware can do.</p>')
+
+
 def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
     """The test result. img(name) -> URL for a screenshot file of this report.
     pick: the window adds a tick box to each change so the player can leave some out (#24)."""
+    window = pick
     before, after = rep.get("before") or {}, rep.get("after")
     br, ar = rep.get("before_result") or {}, rep.get("after_result") or {}
     has = bool(after and rep.get("changes"))
@@ -194,6 +231,8 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
         h.append(f'<p class="note err">Other programs were using {rep["vram_other_mb"] / 1024:.1f} GB of video memory '
                  'before DCS started. The video memory figures below include them, and the recommendation may be '
                  'more cautious than needed. For the most accurate result, close them and run the test again.</p>')
+    if cap_note(rep):
+        h.append(cap_note(rep))
     if has and rep.get("target_reached") is False:
         h.append(f'<p class="note">This PC cannot hold {rep["target_fps"]} FPS in the heaviest scene; '
                  'this is the smoothest result measured.</p>')
@@ -215,7 +254,7 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
         if any(cells):
             h.append(f"<tr><td>{label}</td>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     h.append("</table></div>")
-    h.extend(_limits(br))
+    h.extend(_limits(br, rep.get("fps_cap")))
 
     changes = rep.get("change_list") or []
     if has and changes:
@@ -246,6 +285,8 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
                      + (f'<td>{e(c.get("why") or "")}</td><td class="dim">{e(cost)}</td>' if extra else "") + "</tr>")
         h.append("</table></div>")
 
+    h.extend(_hud(rep, window))
+
     left = [f for f in (after if has else before).get("findings", []) if f.get("severity") != "good"]
     if left:
         h.append("<h3>Still worth knowing</h3><ul>")
@@ -275,6 +316,25 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
             h.append(f'<div class="shots">{"".join(figs)}</div>')
     h.append("</div>")
     return "".join(h)
+
+
+def _hud(rep: dict, window: bool) -> list[str]:
+    """The optional HUD and MFD line (#68): offered with DLSS, DLAA or FSR, as its own checkbox in
+    the window, off until the player checks it."""
+    if rep.get("hud_applied"):
+        return ['<h3>Sharper HUD and cockpit displays</h3><p class="meta">On: DCS draws the HUD and MFDs after '
+                'upscaling (one line in Config\\autoexec.cfg). Undo in the app takes it out again.</p>']
+    if not rep.get("hud_tip"):
+        return []
+    h = ['<h3>Sharper HUD and cockpit displays (optional)</h3>']
+    if window:
+        h.append('<p><label><input type="checkbox" class="hud"> Draw the HUD and MFDs after upscaling</label></p>')
+    h.append('<p class="meta">With DLSS, DLAA or FSR, DCS can soften the HUD and the cockpit displays along with the '
+             'rest of the picture, and small symbols can shimmer. One line in DCS&rsquo;s Config\\autoexec.cfg has '
+             'DCS draw them after upscaling, so they stay sharp. It doesn&rsquo;t change your frame rate noticeably. '
+             + ('It stays off unless you check the box; anything else in that file is left as it is, and Undo takes '
+                'the line out again.' if window else 'You can turn it on in the app.') + '</p>')
+    return h
 
 
 def _footer(rep: dict) -> str:

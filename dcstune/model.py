@@ -23,10 +23,19 @@ REF_PIXELS = 2560 * 1440
 
 def tier_score(kind: str, name: str | None, default: int = 40) -> tuple[int, bool]:
     """Returns (score, known)."""
-    for pattern, score in TIERS[kind]:
+    for pattern, score, *_ in TIERS[kind]:
         if name and re.search(pattern, name, re.I):
             return score, True
     return default, False
+
+
+def tier_speed(kind: str, name: str | None) -> int | None:
+    """The processor speed (MHz, all cores busy) a table score assumes, for the entries that give
+    one (#67); None for the rest, whose score stands whatever speed they run at."""
+    for pattern, _score, *rest in TIERS[kind]:
+        if name and re.search(pattern, name, re.I):
+            return int(rest[0]) if rest and rest[0] else None
+    return None
 
 
 def level_index(setting: dict, value) -> int:

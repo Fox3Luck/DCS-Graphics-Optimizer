@@ -45,6 +45,7 @@ class Engine:
         self.info["fps_goal"] = prefs.get_pref(self.profile, "fps_goal")
         self.info["bench_scene"] = prefs.get_pref(self.profile, "bench_scene")
         self.info["bench_busy"] = prefs.get_pref(self.profile, "bench_busy") is True
+        self.info["cpu_measured"] = prefs.get_pref(self.profile, "cpu_measured")     # #67
         self.vr_in_headset = prefs.get_pref(self.profile, "vr_in_headset") is True
 
     def _vr_bench(self) -> bool:
@@ -288,7 +289,7 @@ class Engine:
                 "machine": machine,
                 "settings": fit,
                 "vr": bool(flat.get("VR.enable")), "recovered": self.recovered,
-                "can_undo": bool(list_backups(self.profile["options"])),
+                "can_undo": bool(list_backups(self.profile["options"])) or bool((self._report() or {}).get("hud_applied")),
                 "report": self._report()}
 
     def _scene_card(self) -> dict:
@@ -360,12 +361,13 @@ class Engine:
         with Bench(self.profile, exe, log=log, vr=bool(st), vram_total_mb=gpu.get("vram_mb") or 0, scene=scene,
                    busy=busy, **({"close_pimax": True} if getattr(self, "close_pimax", False) else {})) as b:
             b.fps_cap = cap
+            cap_used = min(cap, st["hz"]) if st and st.get("hz") else cap
             out = optimize.run(mdl, flat, vendor, goal,
                                gpu.get("vram_mb") or 0, b.measure, full=full, log=log,
                                measure_fast=b.measure_fast, measure_batch=b.measure_batch,
                                steps=st and st["steps"], extra=extra, mode=mode,
                                # in the headset DCS cannot run faster than the headset's refresh rate
-                               fps_cap=min(cap, st["hz"]) if st and st.get("hz") else cap,
+                               fps_cap=cap_used,
                                vr_hz=st["hz"] if st and st.get("hz") else None)
             launches, other_vram = b.runs, b.other_vram_mb
             headset_vram = getattr(b, "headset_vram_mb", 0.0)
@@ -373,6 +375,15 @@ class Engine:
             for res in (out["before"], (out["recommended"] or {}).get("result") or {}):
                 b.keep_shots.update(s["shot"] for s in (res.get("raw") or {}).get("scenes", []) if s.get("shot"))
         target = out["target_fps"]
+        mhz = _measured_mhz(self.info, out["before"])
+        if mhz:      # the processor's real speed under DCS rates it from now on (#67)
+            self.info["cpu_measured"] = {"cpu": self.info.get("cpu"), "mhz": mhz}
+            try:
+                from . import prefs
+                prefs.set_pref(self.profile, "cpu_measured", self.info["cpu_measured"])
+            except OSError:
+                pass
+            machine = rate.rate_machine(self.info)
         rate.save_calibration(self.profile, self.info, flat, out["learned"],
                               [(flat, out["before"])] + [(dict(flat, **h["changes"]), h["result"]) for h in out["history"]])
         base_ms = 1000.0 / out["before"]["avg_fps"]
@@ -385,7 +396,7 @@ class Engine:
                   "vr": bool(st), "vr_skipped": vr_skipped,
                   "scene": list(scene) if scene else None, "scene_label": scenes.label(scene), "busy": busy,
                   "costs": optimize.measured_costs(mdl, base_ms),
-                  "target_fps": target, "goal_chosen": own_goal, "target_reached": out["target_reached"],
+                  "target_fps": target, "goal_chosen": own_goal, "fps_cap": cap_used, "target_reached": out["target_reached"],
                   "keep_current": out["keep_current"], "runs": launches,
                   "disturbed": out["disturbed"],
                   "before": rate.rate_settings(self.info, flat, machine, out["before"], target),
@@ -409,6 +420,10 @@ class Engine:
                           overall_after=None,
                           after_result=_slim(rec["result"]), changes=rec["changes"],
                           change_list=optimize.describe_changes(flat, rec["changes"], vendor, mdl, base_ms))
+        from . import autoexec
+        final = dict(flat, **(rec["changes"] if rec else {}))
+        if autoexec.uses_upscaler(final) and not autoexec.is_on(autoexec.path(self.profile["path"])):
+            report["hud_tip"] = True        # offered as its own checkbox, never applied without it (#68)
         report["overall_before"] = rate.overall(machine, report["before"])
         if "after" in report:
             report["overall_after"] = rate.overall(machine, report["after"])
@@ -423,55 +438,84 @@ class Engine:
                   "graphics settings in the headset, so settings that are smooth on the monitor can be much slower in "
                   "VR (players have seen their headset frame rate halve). Apply them anyway?")
 
-    def apply(self, vr_ok: bool = False, skip=()) -> str:
+    def apply(self, vr_ok: bool = False, skip=(), hud: bool = False) -> str:
         """Write the recommendation. skip: change-list keys the player unticked (#24); they
-        stay as they are. "upscaling" stands for the DCS options behind that one choice."""
+        stay as they are. "upscaling" stands for the DCS options behind that one choice.
+        hud: the player checked the optional HUD and MFD line (#68); it can be added on its own,
+        also after the settings were applied."""
         from .bench import dcs_running
         from .optionslua import Options, atomic_write, backup
-        if dcs_running():
-            raise RuntimeError("Close DCS first. It overwrites its settings file when it exits.")
+        from . import autoexec
         rp, rep = self.report_path(), self._report() or {}
         changes = rep.get("changes")
-        if not changes:
-            raise RuntimeError("There is no recommendation to apply yet.")
-        if rep.get("applied"):
-            raise RuntimeError("These settings are already applied.")
-        from .optimize import RUNG_KEYS
-        rows = {c.get("key") for c in rep.get("change_list") or []}
-        skip = sorted({str(k) for k in (skip or ()) if str(k) in rows})
-        drop = set(skip) | (set(RUNG_KEYS) if "upscaling" in skip else set())
-        changes = {k: v for k, v in changes.items() if k not in drop}
-        if not changes:
-            raise RuntimeError("Everything is unticked, so there is nothing to apply.")
-        measured_on_monitor = not rep.get("vr")
-        if measured_on_monitor and (rep.get("vr_skipped") or self._flat().get("VR.enable")) and not vr_ok:
-            raise RuntimeError(self.VR_WARNING)
-        saved = backup(self.profile["options"])
-        opts = Options.load(self.profile["options"])
-        opts.update(changes)
-        opts.save(self.profile["options"])
-        rep["applied"] = time.strftime("%Y-%m-%d %H:%M")   # keep the report; the player may want to read it again
-        rep["skipped"] = skip
+        do_hud = hud is True and bool(rep.get("hud_tip")) and not rep.get("hud_applied")
+        do_settings = bool(changes) and not rep.get("applied")
+        if not do_hud:
+            if not changes:
+                raise RuntimeError("There is no recommendation to apply yet.")
+            if rep.get("applied"):
+                raise RuntimeError("These settings are already applied.")
+        if dcs_running():
+            raise RuntimeError("Close DCS first. It overwrites its settings file when it exits.")
+        skip_list, saved = [], None
+        if do_settings:
+            from .optimize import RUNG_KEYS
+            rows = {c.get("key") for c in rep.get("change_list") or []}
+            skip_list = sorted({str(k) for k in (skip or ()) if str(k) in rows})
+            drop = set(skip_list) | (set(RUNG_KEYS) if "upscaling" in skip_list else set())
+            changes = {k: v for k, v in changes.items() if k not in drop}
+            if not changes and not do_hud:
+                raise RuntimeError("Everything is unticked, so there is nothing to apply.")
+            measured_on_monitor = not rep.get("vr")
+            if changes and measured_on_monitor and (rep.get("vr_skipped") or self._flat().get("VR.enable")) and not vr_ok:
+                raise RuntimeError(self.VR_WARNING)
+            if changes:
+                saved = backup(self.profile["options"])
+                opts = Options.load(self.profile["options"])
+                opts.update(changes)
+                opts.save(self.profile["options"])
+                rep["applied"] = time.strftime("%Y-%m-%d %H:%M")   # keep the report; the player may want to read it again
+                rep["skipped"] = skip_list
+        hud_msg = ""
+        if do_hud:
+            state = autoexec.add(autoexec.path(self.profile["path"]))
+            rep["hud_applied"] = state or {"created": False, "already": True,
+                                           "at": time.strftime("%Y-%m-%d %H:%M")}
+            hud_msg = (" The HUD and MFDs are now drawn after upscaling (one line in DCS's Config\\autoexec.cfg"
+                       + (", which was backed up first" if state and state.get("backup") else "") + ").")
         atomic_write(rp, json.dumps(rep, indent=1).encode())
-        if skip:
-            return (f"Applied, leaving {len(skip)} setting{'s' if len(skip) > 1 else ''} as you had "
-                    f"{'them' if len(skip) > 1 else 'it'}. That mix was not tested as a whole, so your frame rate can "
-                    f"differ a little from the report. Your previous settings are kept as {saved.name}.")
-        return f"Applied. Your previous settings are kept as {saved.name}."
+        if not saved:
+            return hud_msg.strip()
+        if skip_list:
+            return (f"Applied, leaving {len(skip_list)} setting{'s' if len(skip_list) > 1 else ''} as you had "
+                    f"{'them' if len(skip_list) > 1 else 'it'}. That mix was not tested as a whole, so your frame rate can "
+                    f"differ a little from the report. Your previous settings are kept as {saved.name}." + hud_msg)
+        return f"Applied. Your previous settings are kept as {saved.name}." + hud_msg
 
     def undo(self) -> str:
         from .bench import dcs_running
         from .optionslua import atomic_write, list_backups
+        from . import autoexec
         if dcs_running():
             raise RuntimeError("Close DCS first. It overwrites its settings file when it exits.")
+        rep = self._report()
+        hud = (rep or {}).get("hud_applied")
+        if hud and not rep.get("applied"):
+            # Only the HUD and MFD line was added since the last test (#68): take just that out.
+            autoexec.remove(autoexec.path(self.profile["path"]), hud)
+            rep.pop("hud_applied", None)
+            atomic_write(self.report_path(), json.dumps(rep, indent=1).encode())
+            return "The HUD and MFD line is out of autoexec.cfg again. Your graphics settings were not changed."
         backups = list_backups(self.profile["options"])
         if not backups:
             raise RuntimeError("No earlier settings saved by DCS Graphics Optimizer were found.")
         atomic_write(Path(self.profile["options"]), backups[-1].read_bytes())
         backups[-1].unlink()
-        rep = self._report()
-        if rep and rep.pop("applied", None):
+        if hud:
+            autoexec.remove(autoexec.path(self.profile["path"]), hud)
+        if rep and (rep.pop("applied", None) or hud):
             rep.pop("skipped", None)
+            rep.pop("hud_applied", None)
             atomic_write(self.report_path(), json.dumps(rep, indent=1).encode())
         return "Your previous settings are back."
 
@@ -498,9 +542,21 @@ def browse_folder(title: str) -> str | None:
     return picked[0] if picked else None
 
 
+def _measured_mhz(info: dict, before: dict) -> int | None:
+    """The processor's speed while DCS ran the player's own settings (#67): Windows' "% of rated
+    speed" during the timed scenes times the rated speed. None when either is missing."""
+    rated = info.get("cpu_mhz")
+    pcts = sorted(s["cpu_speed_pct"] for s in (before.get("raw") or before).get("scenes", [])
+                  if isinstance(s.get("cpu_speed_pct"), (int, float)))
+    if not pcts or not isinstance(rated, (int, float)) or rated <= 0:
+        return None
+    mhz = round(rated * pcts[len(pcts) // 2] / 100)
+    return mhz if 400 <= mhz <= 9000 else None
+
+
 def _slim(summary: dict) -> dict:
     return {k: summary.get(k) for k in ("avg_fps", "p1_low_fps", "vram_peak_mb")} | {
-        "scenes": [{k: s.get(k) for k in ("name", "avg_fps", "p1_low_fps", "stutters", "shot", "gpu_busy")}
+        "scenes": [{k: s.get(k) for k in ("name", "avg_fps", "p1_low_fps", "stutters", "shot", "gpu_busy", "cpu_speed_pct")}
                    for s in (summary.get("raw") or summary).get("scenes", [])]}
 
 
@@ -655,7 +711,8 @@ class App:
         if method == "POST" and path == "/api/apply":
             skip = body.get("skip")
             return {"message": self.engine.apply(body.get("vr_ok") is True,
-                                                 skip if isinstance(skip, list) else ())}
+                                                 skip if isinstance(skip, list) else (),
+                                                 hud=body.get("hud") is True)}
         if method == "POST" and path == "/api/headset":
             with self.lock:
                 if self.job["state"] == "running":
