@@ -117,7 +117,7 @@ def test_add_and_remove_keep_the_players_lines(tmp_path):
     assert text.startswith(original + b"\r\n") and text.endswith(b"HUD_MFD_after_DLSS = true\r\n")
     assert autoexec.is_on(p) and autoexec.add(p) is None          # never added twice
     assert autoexec.remove(p, state)
-    assert p.read_bytes() == original + b"\r\n"
+    assert p.read_bytes() == original                             # byte for byte, as on the test PC
     assert not autoexec.remove(p, state)                          # nothing of ours left
 
 
@@ -237,3 +237,12 @@ def test_create_never_overwrites_a_file_that_appeared(tmp_path, monkeypatch):
     monkeypatch.setattr(autoexec, "_read", racy)
     state = autoexec.add(p)
     assert state["created"] is False and p.read_text().startswith("mine = 1\n") and autoexec.has_ours(p)
+
+
+def test_round_trip_is_exact_for_the_test_pc_file(tmp_path):
+    p = autoexec.path(tmp_path)
+    p.parent.mkdir()
+    for original in (b"disable_write_track = true", b"disable_write_track = true\n", b"a = 1\r\nb = 2\r\n", b""):
+        p.write_bytes(original)
+        state = autoexec.add(p)
+        assert autoexec.remove(p, state) and p.read_bytes() == original, original

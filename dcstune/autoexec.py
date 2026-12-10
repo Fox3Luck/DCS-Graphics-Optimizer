@@ -66,8 +66,11 @@ def add(p: Path) -> dict | None:
         return {"created": True, "backup": None, "at": time.strftime("%Y-%m-%d %H:%M")}
     backup = p.with_name(f"autoexec.cfg.dcsgo-{time.strftime('%Y%m%d-%H%M%S')}.bak")
     shutil.copy2(p, backup)
-    _write(p, text + ("" if not text or text.endswith(("\n", "\r")) else nl) + MARK + nl + SETTING + nl)
-    return {"created": False, "backup": backup.name, "at": time.strftime("%Y-%m-%d %H:%M")}
+    # A last line without a line break gets one, so our lines start on their own; remove() takes
+    # it out again, so Undo gives back the file byte for byte (found on the test PC, 2026-12-10).
+    sep = nl if text and not text.endswith(("\n", "\r")) else ""
+    _write(p, text + sep + MARK + nl + SETTING + nl)
+    return {"created": False, "backup": backup.name, "sep": sep, "at": time.strftime("%Y-%m-%d %H:%M")}
 
 
 def has_ours(p: Path) -> bool:
@@ -83,16 +86,20 @@ def remove(p: Path, state: dict | None) -> bool:
     if text is None:
         return False
     lines = text.splitlines(keepends=True)
-    keep, i, removed = [], 0, False
+    keep, i, removed, at_end = [], 0, False, False
     while i < len(lines):
         if (lines[i].strip() == MARK and i + 1 < len(lines) and lines[i + 1].strip() == SETTING):
             i, removed = i + 2, True
+            at_end = i == len(lines)
             continue
         keep.append(lines[i])
         i += 1
     if not removed:
         return False
     rest = "".join(keep)
+    sep = (state or {}).get("sep")
+    if at_end and sep in ("\n", "\r\n") and rest.endswith(sep):
+        rest = rest[:-len(sep)]       # the line break add() put after the player's last line
     if (state or {}).get("created") and not rest.strip():
         p.unlink()
     else:
