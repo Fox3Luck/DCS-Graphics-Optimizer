@@ -154,6 +154,32 @@ def _limits(res: dict, cap=None) -> list[str]:
     return h
 
 
+def out_of_reach_note(rep: dict, has: bool) -> list[str]:
+    """What the report says when no setup measured holds the goal (#70): what was traded for the frames
+    gained, or why the player's settings were kept."""
+    if rep.get("target_reached") is not False:
+        return []
+    goal, mode = rep.get("target_fps"), e(str(rep.get("mode_label") or "Balanced"))
+    tr, kept = rep.get("traded"), rep.get("out_of_reach")
+    if has and tr:
+        price = (f'{tr["points"]} point{"s" if tr["points"] != 1 else ""} of image quality (out of 100)'
+                 if tr["points"] else "no image quality")
+        kind = ("the smoothest result measured" if rep.get("mode") == "smooth"
+                else f"the best trade measured for the {mode} choice")
+        return [f'<p class="note">This PC cannot hold {goal} FPS in the heaviest scene. This is {kind}: the worst '
+                f'moments go from {tr["low_before"]} to {tr["low_after"]} FPS, and it gives up {price} for that.</p>']
+    if has:
+        return [f'<p class="note">This PC cannot hold {goal} FPS in the heaviest scene; '
+                'this is the smoothest result measured.</p>']
+    if kept:
+        return [f'<p class="note">This PC cannot hold {goal} FPS in the heaviest scene. The smoothest setup measured '
+                f'reached {kept["low"]} FPS in the worst moments (yours: {kept["low_before"]}) and would give up '
+                f'{kept["points"]} points of image quality (out of 100) for it. That is too much picture for too few '
+                f'frames for the {mode} choice, so your settings are kept. Choose Smoothness to get the fastest setup '
+                'anyway, or pick a lower frame rate to aim for.</p>']
+    return []
+
+
 def cap_note(rep: dict) -> str:
     """When the player's own settings ran at the test's frame limit in most scenes, say what that
     means for the rest of the report (#66): the per-setting costs could not be timed (a setting
@@ -233,9 +259,7 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
                  'more cautious than needed. For the most accurate result, close them and run the test again.</p>')
     if cap_note(rep):
         h.append(cap_note(rep))
-    if has and rep.get("target_reached") is False:
-        h.append(f'<p class="note">This PC cannot hold {rep["target_fps"]} FPS in the heaviest scene; '
-                 'this is the smoothest result measured.</p>')
+    h.extend(out_of_reach_note(rep, has))
 
     cols = [("Before" if has else "Your settings", before, br, ob)] + ([("Recommended", after, ar, oa)] if has else [])
     rows = [

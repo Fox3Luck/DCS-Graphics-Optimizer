@@ -398,6 +398,7 @@ class Engine:
                   "costs": optimize.measured_costs(mdl, base_ms),
                   "target_fps": target, "goal_chosen": own_goal, "fps_cap": cap_used, "target_reached": out["target_reached"],
                   "keep_current": out["keep_current"], "runs": launches,
+                  "traded": out.get("traded"), "out_of_reach": out.get("out_of_reach"),     # goal out of reach (#70)
                   "disturbed": out["disturbed"],
                   "before": rate.rate_settings(self.info, flat, machine, out["before"], target),
                   "machine": machine,

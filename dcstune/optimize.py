@@ -15,6 +15,19 @@ HIT_MARGIN = 0.95           # measured 1% low must reach this share of target (r
 MAX_CONFIRM_RUNS = 4
 AIM_ABOVE = 1.04            # plan for a little more than the goal; real runs land a few percent either side
 MIN_GAIN = 0.03             # share of maximum image quality a change must add to be worth recommending
+# When the goal is out of reach (#70): the percent of 1% low a setup must gain for each point of image
+# quality (percent of maximum) it gives up, to be offered at all. Smoothness takes whatever is fastest.
+FAIR_TRADE = {"smooth": 0.0, "balanced": 0.5, "quality": 1.0}
+
+
+def fair_rate(mode: str, low: float, goal: float) -> float:
+    """The price for this player: the further their frame rate is below the goal, the more a frame is
+    worth, so less gain is asked for each point of picture (at 17 FPS against a goal of 60, take the frames)."""
+    return FAIR_TRADE[mode] * min(1.0, low / goal if goal else 1.0)
+
+
+MAX_FALLBACK_RUNS = 2       # extra DCS runs spent looking for a fair middle step
+FALLBACK_STEPS = 8          # frame-rate steps tried between the smoothest setup measured and the player's own
 
 
 def config_changes(config: dict, rung: dict) -> dict:
@@ -301,13 +314,82 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
                       and best["quality"] >= cur_quality + MIN_GAIN * M.max_quality(vendor)
                       and best["result"]["p1_low_fps"] >= need)
     keep_current = cur_hits and not clearly_better
+    traded = out_of_reach = None
     if best is None and not cur_hits and history:
-        # Nothing holds the goal: offer the smoothest thing measured, but only if it is
-        # really smoother than what the player already has.
-        fastest = max((e for e in history if not e.get("held_back")), key=lambda e: e["result"]["p1_low_fps"],
-                      default=history[0])
-        if fastest["result"]["p1_low_fps"] > before["p1_low_fps"] * 1.03:
-            best = fastest
+        # Nothing holds the goal. Offer something smoother than what the player has, but only at a fair
+        # price in picture quality for the mode they chose (#70: two headset players were told to go from
+        # 72% and 94% of maximum picture to 13% for 5 and 10 FPS).
+        top = M.max_quality(vendor)
+        low0 = before["p1_low_fps"]
+        real = [e for e in history if not e.get("held_back")]
+        rate = fair_rate(mode, low0, target_fps)
+
+        def trade(low, quality):
+            """(share of the 1% low gained, picture points given up, fair for this mode?)"""
+            gain = (low / low0 - 1) * 100 if low0 else 0.0
+            lost = max(0.0, (cur_quality - quality) / top * 100)
+            return gain, lost, gain > 3 and gain >= rate * lost
+
+        fair = [e for e in real if trade(e["result"]["p1_low_fps"], e["quality"])[2]]
+        if FAIR_TRADE[mode] == 0:
+            if fair:                    # Smoothness: the fastest setup measured, whatever it costs in picture
+                best = max(fair, key=lambda e: e["result"]["p1_low_fps"])
+        elif real and max(e["result"]["p1_low_fps"] for e in real) > low0 * 1.03:
+            # The smoothest setup measured is usually everything on lowest. Look for the step in between
+            # that buys the most frame rate at a fair price, and measure it before offering it.
+            floor_low = max(e["result"]["p1_low_fps"] for e in real)
+            for _ in range(MAX_FALLBACK_RUNS):
+                # Walk from the player's own frame rate toward the smoothest setup, one step at a time, and
+                # keep each step only while it still pays for the picture it gives up. That stops at the knee:
+                # the last few frames before the floor are the ones that cost the most picture.
+                pick, ref_low, ref_q = None, low0, cur_quality
+                for i in range(FALLBACK_STEPS):
+                    t = low0 * 1.04 + (floor_low - low0 * 1.04) * i / (FALLBACK_STEPS - 1)
+                    config, rung, feasible = choose(mdl, t, vram_total_mb, low_ratio)
+                    if not feasible:
+                        break
+                    q = mdl.quality(config, rung)
+                    step_gain = (t - ref_low) / low0 * 100
+                    step_lost = max(0.0, (ref_q - q) / top * 100)
+                    changes = dict(config_changes(config, rung), **(extra or {}))
+                    if step_gain >= rate * step_lost and trade(t, q)[2]:
+                        pick, ref_low, ref_q = (config, rung, changes), t, q
+                if pick is None:
+                    break
+                config, rung, changes = pick
+                known = [h for h in history if h["changes"] == changes]
+                if known:               # the walk ended on a setup already measured: no need to run it again
+                    if not known[0].get("held_back") and known[0] in fair:
+                        best = known[0]
+                    break
+                log(f"{target_fps} FPS is out of reach here. Testing a middle step ({rung['name']}) that keeps "
+                    "more of the picture...")
+                after = measure(changes)
+                entry = {"changes": changes, "rung": rung["name"], "result": after,
+                         "quality": mdl.quality(config, rung), "feasible": False, "hit": False, "fallback": True}
+                history.append(entry)
+                if after.get("held_back"):
+                    entry["held_back"] = True
+                    continue
+                if trade(after["p1_low_fps"], entry["quality"])[2]:
+                    best = entry
+                    break
+                mdl.calibrate(config, rung, learned_fps(after), after.get("vram_peak_mb"))
+                low_ratio = max(0.4, min(0.95, after["p1_low_fps"] / after["avg_fps"]))
+                if vr_hz:
+                    low_ratio = max(low_ratio, VR_LOW_RATIO)
+            if best is None and fair:   # no middle step held up when measured; the smoothest one is still a fair price
+                best = max(fair, key=lambda e: e["result"]["p1_low_fps"])
+        real = [e for e in history if not e.get("held_back")]
+        if best is not None:
+            gain, lost, _ = trade(best["result"]["p1_low_fps"], best["quality"])
+            traded = {"points": round(lost), "fps": round(best["result"]["p1_low_fps"] - low0),
+                      "low_before": round(low0), "low_after": round(best["result"]["p1_low_fps"])}
+        elif real:
+            # Kept as they are: say what the smoothest setup measured would have cost, so the player can judge.
+            fastest = max(real, key=lambda e: e["result"]["p1_low_fps"])
+            out_of_reach = {"low": round(fastest["result"]["p1_low_fps"]), "low_before": round(low0),
+                            "points": round(trade(fastest["result"]["p1_low_fps"], fastest["quality"])[1])}
     if keep_current or best is None:
         recommended, keep_current = None, True
     else:
@@ -316,7 +398,7 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
             "keep_current": keep_current, "current_quality": cur_quality,
             "max_quality": M.max_quality(vendor), "target_fps": target_fps,
             "display_target": display_target, "history": history, "mode": mode,
-            "disturbed": disturbed,
+            "disturbed": disturbed, "traded": traded, "out_of_reach": out_of_reach,
             "learned": {"calibration": mdl.calibration, "vram_offset": mdl.vram_offset, "low_ratio": low_ratio,
                         "measured": {k: {str(i): ms for i, ms in v.items()} for k, v in mdl.measured.items()}},
             "target_reached": cur_hits or bool(best and best["hit"])}
