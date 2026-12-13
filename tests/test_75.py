@@ -135,3 +135,22 @@ def test_keeping_own_settings_says_nothing_about_a_trade():
     out = _run(SlowFirstPC(cur, 78, 100, slow_runs=5), cur, _goal_between(cur, 78, 100, 0.65))
     if out["recommended"] is None and out["keep_current"]:
         assert out["traded"] is None
+
+
+def test_cost_at_the_frame_rate_limit_is_not_trusted_even_when_the_first_run_was_slow():
+    """The first run measured 64 FPS; the batch ran at the PC's real speed and one change sat at the
+    120 FPS limit. Rebuilt on the slow first run it looks well under the limit; its own time decides."""
+    cur = _maxed()
+    mdl = M.Model(78, 100, 2560, 1440)
+    rung = M.current_rung(cur, "nvidia")
+    lines = []
+
+    def batch(changes_list):
+        return [{"avg_fps": 100.0 if c is None else 120.0} for c in changes_list]
+
+    batchable = [s for s in M.SETTINGS if s.get("measure") is not False and not s.get("restart")]
+    assert batchable
+    optimize._measure_costs(mdl, cur, rung, {"avg_fps": 64.0}, lambda c: {"avg_fps": 100.0}, None,
+                            lines.append, batch, fps_cap=120.0)
+    assert not any(s["key"] in mdl.measured for s in batchable)
+    assert any("reached the test's limit" in l for l in lines)

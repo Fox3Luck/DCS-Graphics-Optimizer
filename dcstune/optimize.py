@@ -315,6 +315,10 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
         disturbed = _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, measure_batch,
                                    fps_cap)
         costs_done = True
+    elif full:
+        # The search started over (#75) and the costs are already measured: anchor the model on the
+        # repeat exactly as the cost pass does on its baseline.
+        mdl.calibrate(current, cur_rung, before["avg_fps"])
     display_target = target_fps
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
@@ -527,11 +531,13 @@ def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, m
 
     cap_ms = 1000.0 / (fps_cap * AT_CAP) if fps_cap else 0.0
 
-    def commit(s, ms_at):
+    def commit(s, ms_at, at_limit=False):
         nonlocal disturbed
         # A run at the test's frame-rate limit hides what the setting costs (the PC was waiting,
         # not working): keep the estimate for that setting. This is not a disturbed test.
-        if any(ms <= cap_ms for ms in ms_at.values()):
+        # at_limit: a batch run itself sat at the limit. The times in ms_at are rebuilt on the first
+        # run's speed, which can be off (#75), so the batch's own times decide as well.
+        if at_limit or any(ms <= cap_ms for ms in ms_at.values()):
             log(f"  {s['label']}: the PC reached the test's limit of {fps_cap:.0f} FPS here, so its cost "
                 "can't be measured; using the estimate")
             return
@@ -556,6 +562,7 @@ def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, m
 
     # ---- no-restart batches ------------------------------------------------------
     deltas: dict[str, dict[int, float]] = {}    # key -> level -> ms relative to the player's settings
+    at_limit: set[str] = set()                  # settings with a batch run at the test's frame-rate limit
     for n in range(0, len(batched), BATCH_SIZE):
         chunk = batched[n:n + BATCH_SIZE]
         log(f"Measuring {len(chunk)} settings changes in one DCS run: "
@@ -578,12 +585,14 @@ def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, m
         batch_base = (first + last) / 2
         for (s, i, _), m in zip(chunk, ms[1:-1]):
             deltas.setdefault(s["key"], {})[i] = m - batch_base
+            if min(m, first, last) <= cap_ms:
+                at_limit.add(s["key"])
     for s in M.SETTINGS:
         if s["key"] in deltas:
             cur_i = M.level_index(s, current.get(s["key"], s["levels"][0]["v"]))
             ms_at = {cur_i: base_ms}
             ms_at.update({i: base_ms + d for i, d in deltas[s["key"]].items()})
-            commit(s, ms_at)
+            commit(s, ms_at, s["key"] in at_limit)
 
     # ---- one DCS launch per change -------------------------------------------------
     if single:
