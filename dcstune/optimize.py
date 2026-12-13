@@ -186,10 +186,53 @@ def held_back(result: dict) -> bool:
     return flat and no_dips and max(avgs) < 30
 
 
+SUSPECT_FIRST = 1.15     # a setup at least as heavy as the player's own, this much faster: the first run was off
+
+
+class _FirstRunOff(Exception):
+    """The first measurement of the player's settings was too slow; carries the repeat (#75)."""
+    def __init__(self, first: dict, again: dict):
+        self.first, self.again = first, again
+
+
+def no_lighter(config: dict, rung: dict, current: dict, cur_rung: dict) -> bool:
+    """Is this setup at least as heavy as the player's own: the same anti-aliasing and upscaling, and no
+    setting below the player's level? Such a setup cannot honestly be clearly faster."""
+    if rung["name"] != cur_rung["name"] or rung.get("render_scale") != cur_rung.get("render_scale"):
+        return False
+    for st in M.SETTINGS:
+        key = st["key"]
+        if key in config and M.level_index(st, config[key]) < M.level_index(st, current.get(key)):
+            return False
+    return True
+
+
 def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_mb: float,
-        measure, full: bool = False, log=print, measure_fast=None, measure_batch=None,
-        steps: list[int] | None = None, extra: dict | None = None, mode: str = DEFAULT_MODE,
-        fps_cap: float | None = None, vr_hz: float | None = None) -> dict:
+        measure, full: bool = False, log=print, **kw) -> dict:
+    """The test. See _run for the arguments.
+
+    The first DCS run measures the player's own settings, and everything after is judged against it.
+    When something else slows the PC during just that run, a later setup that is at least as heavy
+    measures clearly faster (#75: 64 FPS, then 97 for the same settings; the report recommended the
+    player's own settings as an improvement). Then the player's settings are measured again, and if
+    the repeat confirms it, the test starts over from the repeat. Once only."""
+    try:
+        return _run(mdl, current, vendor, target_fps, vram_total_mb, measure, full, log, **kw)
+    except _FirstRunOff as off:
+        fresh = M.Model.__new__(M.Model)
+        fresh.__dict__.update(mdl._start)             # the model as it was before the slow run taught it
+        out = _run(fresh, current, vendor, target_fps, vram_total_mb, measure, full, log,
+                   _before=off.again, **kw)
+        mdl.__dict__.update(fresh.__dict__)           # the caller reads what the model learned
+        out["remeasured"] = {"avg_first": round(off.first["avg_fps"]), "low_first": round(off.first["p1_low_fps"]),
+                             "avg": round(off.again["avg_fps"]), "low": round(off.again["p1_low_fps"])}
+        return out
+
+
+def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_mb: float,
+         measure, full: bool = False, log=print, measure_fast=None, measure_batch=None,
+         steps: list[int] | None = None, extra: dict | None = None, mode: str = DEFAULT_MODE,
+         fps_cap: float | None = None, vr_hz: float | None = None, _before: dict | None = None) -> dict:
     """fps_cap: the frame-rate limit the test runs under (bench.fps_cap), when there is one.
     vr_hz: the headset's refresh rate when the test runs in a headset (results come in refresh steps).
     current: the player's flat options. measure(changes|None) -> summarize()d result
@@ -211,8 +254,31 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
                         "and overlays and keep the headset awake.")
                     r = dict(r, held_back=True)
             return r
-    log("Measuring your current settings...")
-    before = measure(None)
+    if _before is None:
+        import copy
+        mdl._start = copy.deepcopy({k: v for k, v in mdl.__dict__.items() if k != "_start"})
+        log("Measuring your current settings...")
+    before = _before or measure(None)
+    first_checked = _before is not None             # the repeat is not questioned again
+
+    def check_first(config, rung, after):
+        """A setup at least as heavy as the player's own came out clearly faster: measure the player's
+        settings again, and start over from the repeat if it agrees (#75)."""
+        nonlocal first_checked
+        if first_checked or after.get("held_back") or before.get("held_back") or at_cap(before):
+            return
+        if not no_lighter(config, rung, current, cur_rung) or after["avg_fps"] < before["avg_fps"] * SUSPECT_FIRST:
+            return
+        first_checked = True
+        log(f"  That setup is no lighter than your own settings, yet it ran at {after['avg_fps']:.0f} FPS where "
+            f"yours measured {before['avg_fps']:.0f}. Something else may have slowed the PC during the first run. "
+            "Measuring your current settings again...")
+        again = measure(None)
+        if not again.get("held_back") and again["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
+            log(f"  Confirmed: your settings now measure {again['avg_fps']:.0f} FPS. The first run is set aside "
+                "and the test continues from this one.")
+            raise _FirstRunOff(before, again)
+        log("  The repeat matches the first run, so it stands.")
     low_ratio = max(0.4, min(0.95, before["p1_low_fps"] / before["avg_fps"]))
     if vr_hz:
         # 1% lows in a headset are refresh steps too (one late frame shows as a whole extra refresh);
@@ -288,6 +354,7 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
         if after.get("held_back"):
             entry["hit"], entry["held_back"] = False, True
             continue                            # not a measurement: nothing to learn from it
+        check_first(config, rung, after)
         if entry["hit"] and (best is None or entry["quality"] > best["quality"]):
             best = entry
         # learn from the miss/overshoot and try again. A setup that sat at the frame-rate limit (in a
@@ -398,6 +465,8 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
             out_of_reach = {"low": round(fastest["result"]["p1_low_fps"]), "low_before": round(low0),
                             "points": max(1, round(lost)) if lost > 0 else 0,
                             "smoother": gain > MIN_FALLBACK_GAIN * 100}
+    if best is not None and not any(current.get(k) != v for k, v in best["changes"].items()):
+        best = traded = None        # the player's own settings are never a recommended change (#75)
     if keep_current or best is None:
         recommended, keep_current = None, True
     else:
