@@ -184,6 +184,35 @@ def out_of_reach_note(rep: dict, has: bool) -> list[str]:
     return []
 
 
+def vsync_note(rep: dict) -> str:
+    """The player flies with V-Sync on, and every test run switches it off so runs can be compared
+    (#74). Say so: the numbers were measured without it, the tool does not change it, and what it
+    does to the frame rate in the air. A report from before 1.0.3 has no "vsync" and gets no note."""
+    vs = rep.get("vsync")
+    if not vs:
+        return ""
+    hz = vs.get("refresh")
+    after = rep.get("after_result") if rep.get("after") and rep.get("changes") else None
+    low = ((after or rep.get("before_result") or {}).get("p1_low_fps")) or 0
+    text = ('V-Sync is switched on in your DCS settings. The test switches it off while it measures, so that '
+            'every run can be compared, and puts it back afterwards: the frame rates below were measured '
+            'without it, and the tool does not change your V-Sync setting. ')
+    if hz:
+        text += (f'With V-Sync on, DCS shows no more than your monitor&rsquo;s {hz:.0f} FPS, and when the PC '
+                 f'can&rsquo;t hold {hz:.0f} the frame rate can fall in steps instead of smoothly. ')
+        if low and low < hz:
+            text += (f'The worst moments here ({low:.0f} FPS) are below {hz:.0f}, so that can happen on this PC '
+                     'and can feel like stutter. ')
+        else:
+            text += f'The worst moments here stayed at or above {hz:.0f} FPS, so it should rarely happen. '
+    else:
+        text += ('With V-Sync on, DCS shows no more than your monitor&rsquo;s refresh rate, and when the PC '
+                 'can&rsquo;t hold it the frame rate can fall in steps instead of smoothly. ')
+    text += ('If DCS stutters in the air although these numbers look good, V-Sync (DCS Options, System) is '
+             'worth a try both ways.')
+    return f'<p class="note">{text}</p>'
+
+
 def cap_note(rep: dict) -> str:
     """When the player's own settings ran at the test's frame limit in most scenes, say what that
     means for the rest of the report (#66): the per-setting costs could not be timed (a setting
@@ -263,6 +292,8 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
                  'more cautious than needed. For the most accurate result, close them and run the test again.</p>')
     if cap_note(rep):
         h.append(cap_note(rep))
+    if vsync_note(rep):
+        h.append(vsync_note(rep))
     h.extend(out_of_reach_note(rep, has))
 
     cols = [("Before" if has else "Your settings", before, br, ob)] + ([("Recommended", after, ar, oa)] if has else [])

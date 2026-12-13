@@ -289,6 +289,8 @@ class Engine:
                 "machine": machine,
                 "settings": fit,
                 "vr": bool(flat.get("VR.enable")), "recovered": self.recovered,
+                # V-Sync is on and the player flies on the monitor: the test measures without it (#74).
+                "vsync": bool(flat.get("graphics.sync")) and not flat.get("VR.enable"),
                 "can_undo": bool(list_backups(self.profile["options"])) or bool(self._hud_state()),
                 "report": self._report()}
 
@@ -399,6 +401,9 @@ class Engine:
                   "target_fps": target, "goal_chosen": own_goal, "fps_cap": cap_used, "target_reached": out["target_reached"],
                   "keep_current": out["keep_current"], "runs": launches,
                   "traded": out.get("traded"), "out_of_reach": out.get("out_of_reach"),     # goal out of reach (#70)
+                  # The player's own V-Sync is on (monitor flying only); the runs were measured without it (#74).
+                  "vsync": ({"refresh": gpu.get("refresh")} if flat.get("graphics.sync") and not st and not vr_skipped
+                            else None),
                   "disturbed": out["disturbed"],
                   "before": rate.rate_settings(self.info, flat, machine, out["before"], target),
                   "machine": machine,

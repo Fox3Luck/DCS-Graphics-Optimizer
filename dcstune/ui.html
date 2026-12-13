@@ -312,6 +312,8 @@ async function refresh() {
     note("VR is switched on in this profile, so the scorecard is rated for your headset. The test runs on the monitor and leaves VR settings alone, unless you pick \"In the headset\" under the profile name.");
   if (sc.vr && sc.vr_tested && !sc.recovered && !$("msg").children.length)
     note("VR is switched on in this profile, so the test runs in your headset. Before you press start, connect the headset, open its own software (and Virtual Desktop or Link, if you use them), and put it on or keep it awake. DCS opens in the headset by itself and closes again when each part is done.");
+  if (sc.vsync && !sc.report && !sc.recovered && !$("msg").children.length)
+    note("V-Sync is switched on in your DCS settings. The test switches it off while it measures and puts it back afterwards, so its frame rates are measured without V-Sync. The tool does not change your V-Sync setting.");
   showReport(sc);
 }
 // The tool reads Pimax headsets by itself; for any other headset the player says which one it is.
