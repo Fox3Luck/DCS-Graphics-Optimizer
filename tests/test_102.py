@@ -87,16 +87,55 @@ def test_settings_are_kept_and_explained_when_no_trade_is_fair(monkeypatch):
 
 def test_report_says_what_was_traded_or_why_nothing_changed():
     base = {"target_reached": False, "target_fps": 72, "mode": "balanced", "mode_label": "Balanced"}
-    traded = report.out_of_reach_note(dict(base, traded={"points": 12, "fps": 8, "low_before": 48, "low_after": 56}), True)
+    traded = report.out_of_reach_note(dict(base, traded={"points": 12, "low_before": 48, "low_after": 56}), True)
     assert "from 48 to 56 FPS" in traded[0] and "12 points of image quality" in traded[0]
     assert "best trade measured for the Balanced choice" in traded[0]
-    free = report.out_of_reach_note(dict(base, traded={"points": 0, "fps": 5, "low_before": 48, "low_after": 53}), True)
+    free = report.out_of_reach_note(dict(base, traded={"points": 0, "low_before": 48, "low_after": 53}), True)
     assert "gives up no image quality" in free[0]
     smooth = report.out_of_reach_note(dict(base, mode="smooth", mode_label="Smoothness",
-                                           traded={"points": 81, "fps": 10, "low_before": 48, "low_after": 58}), True)
+                                           traded={"points": 81, "low_before": 48, "low_after": 58}), True)
     assert "smoothest result measured" in smooth[0] and "81 points" in smooth[0]
     kept = report.out_of_reach_note(dict(base, out_of_reach={"low": 58, "low_before": 48, "points": 81}), False)
     assert "your settings are kept" in kept[0] and "58 FPS" in kept[0] and "81 points" in kept[0]
     assert report.out_of_reach_note({"target_reached": True, "target_fps": 72}, True) == []
     old = report.out_of_reach_note(base, True)       # a report saved by an earlier version
     assert "smoothest result measured" in old[0]
+
+
+def test_kept_note_never_sends_a_smoothness_player_to_smoothness():
+    base = {"target_reached": False, "target_fps": 72, "mode": "smooth", "mode_label": "Smoothness"}
+    note = report.out_of_reach_note(dict(base, out_of_reach={"low": 49, "low_before": 48, "points": 60,
+                                                             "smoother": False}), False)[0]
+    assert "Choose Smoothness" not in note and "no setup measured was noticeably smoother" in note
+    bal = dict(base, mode="balanced", mode_label="Balanced")
+    note = report.out_of_reach_note(dict(bal, out_of_reach={"low": 49, "low_before": 48, "points": 60,
+                                                            "smoother": False}), False)[0]
+    assert "Choose Smoothness" not in note          # nothing was faster, so picture is not the reason
+
+
+def test_a_frozen_current_reading_keeps_settings_instead_of_failing():
+    cur = _current()
+    pc = FakePC(cur, 20, 40)
+    real = pc.measure
+
+    def measure(changes):
+        r = real(changes)
+        return dict(r, p1_low_fps=0.0) if changes is None else r      # the player's own run froze in its worst moment
+    for mode in ("smooth", "balanced", "quality"):
+        out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 90, 16376, measure, log=QUIET, mode=mode)
+        assert out["recommended"] is None and out["keep_current"]
+
+
+def test_a_middle_step_the_headset_held_back_is_left_out(monkeypatch):
+    cur = _current()
+    pc = FakePC(cur, 20, 40)
+    out0 = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 90, 16376, pc.measure, log=QUIET, mode="balanced")
+    middle = out0["recommended"]["changes"]
+    real = pc.measure
+
+    def measure(changes):
+        r = real(changes)
+        return dict(r, held_back=True) if changes == middle else r
+    out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 90, 16376, measure, log=QUIET, mode="balanced")
+    assert not out["recommended"] or out["recommended"]["changes"] != middle
+    assert sum(1 for h in out["history"] if h.get("fallback")) <= optimize.MAX_FALLBACK_RUNS

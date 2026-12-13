@@ -171,6 +171,10 @@ def out_of_reach_note(rep: dict, has: bool) -> list[str]:
     if has:
         return [f'<p class="note">This PC cannot hold {goal} FPS in the heaviest scene; '
                 'this is the smoothest result measured.</p>']
+    if kept and (rep.get("mode") == "smooth" or not kept.get("smoother", True) or not kept["points"]):
+        return [f'<p class="note">This PC cannot hold {goal} FPS in the heaviest scene, and no setup measured was '
+                f'noticeably smoother than yours (best: {kept["low"]} FPS in the worst moments, yours: '
+                f'{kept["low_before"]}), so your settings are kept. Pick a lower frame rate to aim for.</p>']
     if kept:
         return [f'<p class="note">This PC cannot hold {goal} FPS in the heaviest scene. The smoothest setup measured '
                 f'reached {kept["low"]} FPS in the worst moments (yours: {kept["low_before"]}) and would give up '
