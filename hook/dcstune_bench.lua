@@ -490,11 +490,23 @@ local function setView(scene)
   L("view command " .. want .. " ok=" .. tostring(ok))
 end
 
+-- Is the player really in an aircraft? When the aircraft is switched off in DCS's module manager,
+-- single player shows the map instead (seen on the test PC with the Su-25T), and timing that would
+-- report a frame rate that means nothing.
+local function inCockpit()
+  local ok, d = pcall(function() return Export.LoGetSelfData() end)
+  return ok and type(d) == "table" and type(d.LatLongAlt) == "table"
+end
+
 local function startScene(i, t)
   state.scene_i, state.scene_t0, state.last = i, t, nil
   state.subj, state.vel = nil, { x = 0, y = 0, z = 0 }
   local scene = D.scenes[i]
   state.results[i] = { name = tostring(scene.name), ms = {} }
+  if scene.cockpit and not inCockpit() then
+    finish(false, "could not get into the cockpit of the test aircraft (is it switched off in the module manager?)")
+    return
+  end
   if not updateSubject(scene, t) then
     finish(false, scene.cockpit and "the aircraft did not stay in the air for the cockpit scene"
                   or ("unit not found: " .. tostring(scene.unit)))
@@ -509,6 +521,10 @@ local function endScene(t)
   local r = state.results[i]
   r.w1 = os.time()
   L(string.format("scene %d done: %d frames", i, #r.ms))
+  if D.scenes[i].cockpit and not inCockpit() then
+    finish(false, "the aircraft did not stay in the air for the cockpit scene")
+    return
+  end
   if cfg.screenshots then
     r.shot = string.format("dcstune_%s_%s", tostring(trials[state.trial_i].tag or cfg.tag), r.name)
     pcall(function() DCS.makeScreenShot(r.shot) end)

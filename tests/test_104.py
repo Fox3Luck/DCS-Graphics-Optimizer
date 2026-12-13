@@ -12,15 +12,24 @@ def _mission_text(miz: bytes) -> str:
     return zipfile.ZipFile(io.BytesIO(miz)).read("mission").decode("utf-8")
 
 
-def test_cockpit_mission_hands_only_the_low_pass_aircraft_to_the_player():
+def test_cockpit_mission_adds_a_player_copy_and_delays_the_computers_aircraft():
     src = scenes.MISSION_SRC.read_bytes()
-    before, after = _mission_text(src), _mission_text(scenes.cockpit_mission(src))
-    assert after.count('["skill"]="Player"') == 1 and '"Player"' not in before
-    at = after.index('["name"]="TUNE-CITY-1"')
-    assert 0 < after.index('["skill"]="Player"') - at < 1500
-    # nothing else differs
-    assert len(after) - len(before) == len('"Player"') - len(before[before.index('["skill"]=', at) + 10:].split(",")[0])
-    assert zipfile.ZipFile(io.BytesIO(scenes.cockpit_mission(src))).namelist() == zipfile.ZipFile(io.BytesIO(src)).namelist()
+    before, after = _mission_text(src), _mission_text(scenes.cockpit_mission(src, 29))
+    assert '"Player"' not in before and after.count('["skill"]="Player"') == 1
+    assert after.count('["name"]="TUNE-COCKPIT-1",') == 1 and after.count('["name"]="TUNE-CITY-1",') == 1
+    assert after.count("{") == after.count("}")
+    # the player's copy has its own numbers
+    import re
+    for key in ("groupId", "unitId"):
+        ids = re.findall(r'^\t+\["%s"\]=(\d+),?$' % key, after, re.M)
+        assert len(ids) == len(set(ids)) == len(re.findall(r'^\t+\["%s"\]=(\d+),?$' % key, before, re.M)) + 1
+    # the computer's low-pass aircraft, and only it, starts later
+    city = after.index('["name"]="TUNE-CITY",')
+    assert after.index('["start_time"]=29,') > city and after.count('["start_time"]=29,') == 1
+    mine = after.index('["name"]="TUNE-COCKPIT",')
+    assert after.index('["start_time"]=0,', mine) - mine < 6000
+    # everything else is as it was: taking the copy out and the delay back gives the original
+    assert len(after) > len(before) and after.replace('["start_time"]=29,', '["start_time"]=0,').startswith(before[:before.index('["name"]="TUNE-RAMP"') - 2000])
 
 
 def test_cockpit_mission_refuses_a_mission_without_the_aircraft():
@@ -37,9 +46,19 @@ def test_cockpit_mission_refuses_one_that_already_has_a_player():
         scenes.cockpit_mission(scenes.cockpit_mission(src))
 
 
+def test_cockpit_mission_works_for_packed_missions_with_extra_group_values(tmp_path):
+    pick = ("caucasus", "A-10C")              # carries datalink values also called groupId
+    if not scenes.valid(pick):
+        pytest.skip("no mission pack in this copy")
+    dst = tmp_path / "m.miz"
+    scenes.write_mission(pick, dst, cockpit=True, delay=12)
+    text = _mission_text(dst.read_bytes())
+    assert text.count('"Player"') == 1 and text.count("{") == text.count("}") and '["start_time"]=12,' in text
+
+
 def test_write_mission_with_cockpit(tmp_path):
     dst = tmp_path / "m.miz"
-    assert scenes.write_mission(None, dst, cockpit=True) == scenes.DEFAULT
+    assert scenes.write_mission(None, dst, cockpit=True, delay=29) == scenes.DEFAULT
     assert '["skill"]="Player"' in _mission_text(dst.read_bytes())
     scenes.write_mission(None, dst)
     assert '"Player"' not in _mission_text(dst.read_bytes())
@@ -51,7 +70,7 @@ def test_no_cockpit_scene_for_helicopters_or_switched_off_aircraft(tmp_path):
     if heli:
         assert scenes.cockpit_ok(("caucasus", heli)) is False
     (tmp_path / "Config").mkdir()
-    (tmp_path / "Config" / "pluginsEnabled.lua").write_text('pluginsEnabled = {\n\t["Su-25T"] = false,\n}\n')
+    (tmp_path / "Config" / "pluginsEnabled.lua").write_text('pluginsEnabled = {\n\t["Su-25T by Eagle Dynamics"] = false,\n}\n')
     assert scenes.cockpit_ok(None, tmp_path) is False
 
 

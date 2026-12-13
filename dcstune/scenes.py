@@ -96,36 +96,83 @@ def installed(install_root, profile_path=None) -> dict:
     return {"maps": maps, "aircraft": planes}
 
 
-COCKPIT_UNIT = "TUNE-CITY-1"      # the aircraft of the low pass over the town; the cockpit scene is flown in it
+CITY_GROUP, CITY_UNIT = "TUNE-CITY", "TUNE-CITY-1"      # the low pass over the town, flown by the computer
+COCKPIT_GROUP, COCKPIT_UNIT = "TUNE-COCKPIT", "TUNE-COCKPIT-1"      # the same pass with the player in the seat
+
+
+def _plugin_names(plane: dict, key: str) -> set[str]:
+    """How DCS's module manager may name this aircraft: 'Su-25T by Eagle Dynamics' for the folder
+    Su-25T. Compared without spaces, dashes and case."""
+    import re
+    return {re.sub(r"[^a-z0-9]", "", n.lower()) for n in [key, plane.get("label") or "", *(plane.get("folders") or [])] if n}
 
 
 def cockpit_ok(pick, profile_path=None) -> bool:
     """Can the cockpit scene (#71) be flown with this pick? The player sits in the test aircraft and
     it flies the low pass by itself, hands off. A helicopter does not stay in the air that way, and
-    an aircraft the player switched off in the module manager can be filmed but not entered."""
+    an aircraft the player switched off in the module manager can be filmed but not entered (on the
+    test PC the Su-25T was switched off: single player then shows the map instead of the cockpit).
+    The module manager's names are not the folder names, so this is a best guess; the test itself
+    checks that the player really is in the seat."""
+    import re
     pick = valid(pick) or DEFAULT
     plane = index()["aircraft"].get(pick[1]) or {}
     if plane.get("helicopter"):
         return False
-    off = switched_off(profile_path)
-    return not any(f.lower() in off for f in plane.get("folders") or [pick[1]])
+    names = _plugin_names(plane, pick[1])
+    for off in switched_off(profile_path):
+        if re.sub(r"[^a-z0-9]", "", off.split(" by ")[0]) in names:
+            return False
+    return True
 
 
-def cockpit_mission(miz: bytes) -> bytes:
-    """The same mission with the low-pass aircraft handed to the player (#71): single player then
-    starts in its cockpit, in the air, with no click. Only that one value is changed. Raises
-    ValueError when the mission does not have the aircraft where it is expected."""
+def cockpit_mission(miz: bytes, delay: int = 0) -> bytes:
+    """The same mission with one more aircraft: a copy of the low-pass aircraft that is the player's
+    (#71), so single player starts in its cockpit, in the air, with no click. The computer's own
+    low-pass aircraft appears `delay` seconds later (the length of the cockpit scene), so the outside
+    scenes that follow are flown and filmed exactly as in a test without the cockpit scene.
+    Raises ValueError when the mission is not built the way the test missions are."""
     import re
     src = zipfile.ZipFile(io.BytesIO(miz))
     text = src.read("mission").decode("utf-8")
-    name = f'["name"]="{COCKPIT_UNIT}"'
-    if text.count(name) != 1 or '"Player"' in text or '"Client"' in text:
-        raise ValueError("test mission has no single low-pass aircraft to sit in")
-    at = text.index(name)
-    skill = re.compile(r'\["skill"\]="[^"]*"').search(text, at)        # keys are written in alphabetical order
-    if not skill or skill.start() - at > 1500 or '["name"]=' in text[at + len(name):skill.start()]:
-        raise ValueError("test mission: the low-pass aircraft has no skill value")
-    text = text[:skill.start()] + '["skill"]="Player"' + text[skill.end():]
+    if text.count(f'["name"]="{CITY_GROUP}",') != 1 or text.count(f'["name"]="{CITY_UNIT}",') != 1 \
+            or '"Player"' in text or '"Client"' in text or COCKPIT_GROUP in text:
+        raise ValueError("test mission has no single low-pass aircraft to copy")
+    # The mission file is written one value per line, indented with tabs; a list entry is "[n]=" on
+    # one line, "{" on the next, and closes with "}," (or "}" for the last entry) at the same depth.
+    lines = text.split("\n")
+    name_at = lines.index(next(l for l in lines if l.strip() == f'["name"]="{CITY_GROUP}",'))
+    first = next((i for i in range(name_at, 0, -1) if re.fullmatch(r"\t+\[\d+\]=", lines[i])), None)
+    if first is None or lines[first + 1].strip() != "{":
+        raise ValueError("test mission: low-pass group not found")
+    tabs = lines[first][:len(lines[first]) - len(lines[first].lstrip("\t"))]
+    last = next((i for i in range(name_at, len(lines)) if lines[i] in (tabs + "},", tabs + "}")), None)
+    end_list = next((i for i in range(name_at, len(lines)) if lines[i] in (tabs[:-1] + "},", tabs[:-1] + "}")), None)
+    if last is None or end_list is None or end_list < last or lines[end_list - 1] != tabs + "}":
+        raise ValueError("test mission: low-pass group has no end")
+    block = lines[first:last + 1]
+    joined = "\n".join(block)
+    own_id = [i for i, l in enumerate(block) if re.fullmatch(re.escape(tabs) + r'\t\["groupId"\]=\d+,', l)]
+    if len(own_id) != 1 or joined.count('["unitId"]=') != 1 or joined.count('["skill"]="') != 1 \
+            or joined.count('["start_time"]=0,') != 1:
+        raise ValueError("test mission: low-pass group is not a single aircraft")
+    siblings = [int(l.strip()[1:-2]) for l in lines[first:end_list] if l.startswith(tabs + "[") and re.fullmatch(r"\t+\[\d+\]=", l)
+                and len(l) - len(l.lstrip("\t")) == len(tabs)]
+    gid = max(int(x) for x in re.findall(r'\["groupId"\]=(\d+)', text)) + 1
+    uid = max(int(x) for x in re.findall(r'\["unitId"\]=(\d+)', text)) + 1
+    # Only the group's own number changes: some aircraft carry other values with the same name inside
+    # (datalink settings of the A-10C, for example).
+    mine = "\n".join(block[:own_id[0]] + [f'{tabs}\t["groupId"]={gid},'] + block[own_id[0] + 1:])
+    mine = re.sub(r'\["unitId"\]=\d+', f'["unitId"]={uid}', mine)
+    mine = re.sub(r'\["skill"\]="[^"]*"', '["skill"]="Player"', mine)
+    mine = mine.replace(f'["name"]="{CITY_UNIT}",', f'["name"]="{COCKPIT_UNIT}",').replace(
+        f'["name"]="{CITY_GROUP}",', f'["name"]="{COCKPIT_GROUP}",').split("\n")
+    mine[0], mine[-1] = f"{tabs}[{max(siblings) + 1}]=", tabs + "}"        # appended as the last entry of the list
+    later = joined.replace('["start_time"]=0,', f'["start_time"]={max(0, int(delay))},').split("\n")
+    lines[first:last + 1] = later
+    lines[end_list - 1] = tabs + "},"                      # the entry that was last gets its comma
+    lines[end_list:end_list] = mine
+    text = "\n".join(lines)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for n in src.namelist():
@@ -133,14 +180,15 @@ def cockpit_mission(miz: bytes) -> bytes:
     return buf.getvalue()
 
 
-def write_mission(pick, dst: Path, busy: bool = False, cockpit: bool = False) -> tuple[str, str]:
+def write_mission(pick, dst: Path, busy: bool = False, cockpit: bool = False, delay: int = 0) -> tuple[str, str]:
     """Put the mission for this pick at dst and return the pick that was really used. Anything the
     pack does not hold falls back to the default mission, so a test can always run. With busy, the
     version with the busy airfield is written; ask busy_ok() first, there is no fallback for it.
-    With cockpit, the low-pass aircraft is the player's (ask cockpit_ok() first)."""
+    With cockpit, a copy of the low-pass aircraft is the player's (ask cockpit_ok() first) and
+    the computer's own appears `delay` seconds later."""
     used = _write_mission(pick, dst, busy)
     if cockpit:
-        Path(dst).write_bytes(cockpit_mission(Path(dst).read_bytes()))
+        Path(dst).write_bytes(cockpit_mission(Path(dst).read_bytes(), delay))
     return used
 
 
