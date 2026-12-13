@@ -204,7 +204,7 @@ def vsync_note(rep: dict) -> str:
         if low and low < hz:
             text += (f'The worst moments here ({low:.0f} FPS) are below {hz:.0f} FPS, so that can happen on this PC '
                      'and can feel like stutter. ')
-        elif low:      # no measured 1% low: say neither
+        elif low:      # measured, and at or above the monitor's rate; with no measured 1% low, neither is said
             text += f'The worst moments here stayed at or above {hz:.0f} FPS, so it should rarely happen. '
     else:
         text += ('With V-Sync on, DCS shows no more than your monitor&rsquo;s refresh rate, and when the PC '

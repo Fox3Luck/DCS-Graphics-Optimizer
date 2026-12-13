@@ -316,7 +316,7 @@ async function refresh() {
   // Its own line under any other note, added once: it is the only V-Sync warning before a report exists (#74).
   if (sc.vsync && !said && !sc.recovered && !$("msg").querySelector(".vsync"))
     $("msg").append(el("div", "note vsync", "V-Sync is switched on in your DCS settings. The test switches it off while it measures and puts it back afterwards, so its frame rates are measured without V-Sync. The tool does not change your V-Sync setting."));
-  if (!sc.vsync || said) $("msg").querySelectorAll(".vsync").forEach(n => n.remove());
+  if (!sc.vsync || said || sc.recovered) $("msg").querySelectorAll(".vsync").forEach(n => n.remove());
   showReport(sc);
 }
 // The tool reads Pimax headsets by itself; for any other headset the player says which one it is.
