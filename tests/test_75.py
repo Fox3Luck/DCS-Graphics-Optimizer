@@ -133,8 +133,8 @@ def test_model_keeps_nothing_from_the_aborted_search():
 def test_keeping_own_settings_says_nothing_about_a_trade():
     cur = _maxed()
     out = _run(SlowFirstPC(cur, 78, 100, slow_runs=5), cur, _goal_between(cur, 78, 100, 0.65))
-    if out["recommended"] is None and out["keep_current"]:
-        assert out["traded"] is None
+    assert out["recommended"] is None and out["keep_current"]
+    assert out["traded"] is None and out["out_of_reach"] is None
 
 
 def test_cost_at_the_frame_rate_limit_is_not_trusted_even_when_the_first_run_was_slow():
