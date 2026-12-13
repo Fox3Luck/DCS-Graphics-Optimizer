@@ -216,6 +216,18 @@ def vsync_note(rep: dict) -> str:
     return f'<p class="note">{text}</p>'
 
 
+def remeasured_note(rep: dict) -> str:
+    """The first measurement of the player's settings came out too slow and was repeated (#75)."""
+    r = rep.get("remeasured")
+    if not r:
+        return ""
+    return (f'<p class="note">Your current settings were measured twice. The first run showed {r["avg_first"]} FPS '
+            f'({r["low_first"]} in the worst moments), but a setup that is no lighter then ran clearly faster, so '
+            f'your settings were measured again: {r["avg"]} FPS ({r["low"]} in the worst moments). Something else '
+            'was probably using the PC during the first run. This report uses the second measurement. '
+            'For the most accurate result, close other programs before a test.</p>')
+
+
 def cap_note(rep: dict) -> str:
     """When the player's own settings ran at the test's frame limit in most scenes, say what that
     means for the rest of the report (#66): the per-setting costs could not be timed (a setting
@@ -293,7 +305,7 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
         h.append(f'<p class="note err">Other programs were using {rep["vram_other_mb"] / 1024:.1f} GB of video memory '
                  'before DCS started. The video memory figures below include them, and the recommendation may be '
                  'more cautious than needed. For the most accurate result, close them and run the test again.</p>')
-    h.extend(n for n in (cap_note(rep), vsync_note(rep)) if n)
+    h.extend(n for n in (remeasured_note(rep), cap_note(rep), vsync_note(rep)) if n)
     h.extend(out_of_reach_note(rep, has))
 
     cols = [("Before" if has else "Your settings", before, br, ob)] + ([("Recommended", after, ar, oa)] if has else [])

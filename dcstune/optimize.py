@@ -7,6 +7,8 @@ a ``measure(changes) -> summary`` callable, so it can be tested with a fake.
 """
 from __future__ import annotations
 
+import copy
+
 from . import model as M
 from . import vr as V
 
@@ -186,10 +188,65 @@ def held_back(result: dict) -> bool:
     return flat and no_dips and max(avgs) < 30
 
 
+MAX_FIRST_CHECKS = 2     # how often a test may measure the player's settings again to question the first run
+SUSPECT_FIRST = 1.15     # a setup at least as heavy as the player's own, this much faster: the first run was off
+
+
+class _FirstRunOff(Exception):
+    """The first measurement of the player's settings was too slow; carries the repeat (#75)."""
+    def __init__(self, first: dict, again: dict, measured: dict, disturbed: bool, costs_done: bool):
+        self.first, self.again = first, again
+        # What a thorough test already paid for: each setting's cost, measured as a difference inside one
+        # DCS start, so it does not depend on the slow first run and is not measured twice.
+        self.measured, self.disturbed, self.costs_done = measured, disturbed, costs_done
+
+
+def no_lighter(config: dict, rung: dict, current: dict, cur_rung: dict) -> bool:
+    """Is this setup at least as heavy as the player's own: the same anti-aliasing and upscaling, and no
+    setting below the player's level? Such a setup cannot honestly be clearly faster."""
+    if rung["name"] != cur_rung["name"] or rung.get("render_scale") != cur_rung.get("render_scale"):
+        return False
+    for st in M.SETTINGS:
+        key = st["key"]
+        if key in config and M.level_index(st, config[key]) < M.level_index(st, current.get(key)):
+            return False
+    return True
+
+
 def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_mb: float,
         measure, full: bool = False, log=print, measure_fast=None, measure_batch=None,
         steps: list[int] | None = None, extra: dict | None = None, mode: str = DEFAULT_MODE,
         fps_cap: float | None = None, vr_hz: float | None = None) -> dict:
+    """The test. See _run for the arguments.
+
+    The first DCS run measures the player's own settings, and everything after is judged against it.
+    When something else slows the PC during just that run, a later setup that is at least as heavy
+    measures clearly faster (#75: 64 FPS, then 97 for the same settings; the report recommended the
+    player's own settings as an improvement). Then the player's settings are measured again, and if
+    the repeat confirms it, the search starts over from the repeat. The search restarts once at most;
+    the costs a thorough test measured are kept."""
+    kw = dict(measure_fast=measure_fast, measure_batch=measure_batch, steps=steps, extra=extra, mode=mode,
+              fps_cap=fps_cap, vr_hz=vr_hz)
+    start = copy.deepcopy(mdl.__dict__)               # the model before the first run taught it anything
+    try:
+        return _run(mdl, current, vendor, target_fps, vram_total_mb, measure, full, log, **kw)
+    except _FirstRunOff as off:
+        mdl.__dict__.clear()                          # nothing of the aborted search stays in the model
+        mdl.__dict__.update(start)
+        if off.costs_done:
+            mdl.measured = off.measured
+        out = _run(mdl, current, vendor, target_fps, vram_total_mb, measure, full, log,
+                   _before=off.again, _costs_done=off.costs_done, _disturbed=off.disturbed, **kw)
+        out["remeasured"] = {"avg_first": round(off.first["avg_fps"]), "low_first": round(off.first["p1_low_fps"]),
+                             "avg": round(off.again["avg_fps"]), "low": round(off.again["p1_low_fps"])}
+        return out
+
+
+def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_mb: float,
+         measure, full: bool = False, log=print, measure_fast=None, measure_batch=None,
+         steps: list[int] | None = None, extra: dict | None = None, mode: str = DEFAULT_MODE,
+         fps_cap: float | None = None, vr_hz: float | None = None, _before: dict | None = None,
+         _costs_done: bool = False, _disturbed: bool = False) -> dict:
     """fps_cap: the frame-rate limit the test runs under (bench.fps_cap), when there is one.
     vr_hz: the headset's refresh rate when the test runs in a headset (results come in refresh steps).
     current: the player's flat options. measure(changes|None) -> summarize()d result
@@ -211,8 +268,30 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
                         "and overlays and keep the headset awake.")
                     r = dict(r, held_back=True)
             return r
-    log("Measuring your current settings...")
-    before = measure(None)
+    if _before is None:
+        log("Measuring your current settings...")
+    before = _before or measure(None)
+    checks_left = 0 if _before is not None else MAX_FIRST_CHECKS       # the repeat is not questioned again
+    costs_done = _costs_done
+
+    def check_first(config, rung, after):
+        """A setup at least as heavy as the player's own came out clearly faster: measure the player's
+        settings again, and start over from the repeat if it agrees (#75)."""
+        nonlocal checks_left
+        if checks_left <= 0 or after.get("held_back") or before.get("held_back") or at_cap(before):
+            return
+        if not no_lighter(config, rung, current, cur_rung) or after["avg_fps"] < before["avg_fps"] * SUSPECT_FIRST:
+            return
+        checks_left -= 1
+        log(f"  That setup is no lighter than your own settings, yet it ran at {after['avg_fps']:.0f} FPS where "
+            f"yours measured {before['avg_fps']:.0f}. Something else may have slowed the PC during the first run. "
+            "Measuring your current settings again...")
+        again = measure(None)
+        if not again.get("held_back") and again["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
+            log(f"  Confirmed: your settings now measure {again['avg_fps']:.0f} FPS. The first run is set aside "
+                "and the test continues from this one.")
+            raise _FirstRunOff(before, again, copy.deepcopy(mdl.measured), disturbed, costs_done)
+        log("  The repeat matches the first run, so it stands.")
     low_ratio = max(0.4, min(0.95, before["p1_low_fps"] / before["avg_fps"]))
     if vr_hz:
         # 1% lows in a headset are refresh steps too (one late frame shows as a whole extra refresh);
@@ -231,10 +310,15 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
         log(f"Your current settings reach the test's limit of {fps_cap:.0f} FPS, so this PC has room for more "
             "picture quality.")
 
-    disturbed = False
-    if full:
+    disturbed = _disturbed
+    if full and not costs_done:
         disturbed = _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, measure_batch,
                                    fps_cap)
+        costs_done = True
+    elif full:
+        # The search started over (#75) and the costs are already measured: anchor the model on the
+        # repeat exactly as the cost pass does on its baseline.
+        mdl.calibrate(current, cur_rung, before["avg_fps"])
     display_target = target_fps
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
@@ -288,6 +372,7 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
         if after.get("held_back"):
             entry["hit"], entry["held_back"] = False, True
             continue                            # not a measurement: nothing to learn from it
+        check_first(config, rung, after)
         if entry["hit"] and (best is None or entry["quality"] > best["quality"]):
             best = entry
         # learn from the miss/overshoot and try again. A setup that sat at the frame-rate limit (in a
@@ -398,6 +483,10 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
             out_of_reach = {"low": round(fastest["result"]["p1_low_fps"]), "low_before": round(low0),
                             "points": max(1, round(lost)) if lost > 0 else 0,
                             "smoother": gain > MIN_FALLBACK_GAIN * 100}
+    if best is not None and not any(current.get(k) != v for k, v in best["changes"].items()):
+        # The player's own settings are never a recommended change (#75), and nothing is said about
+        # trading picture for frame rate when the answer is to keep what they have.
+        best = traded = out_of_reach = None
     if keep_current or best is None:
         recommended, keep_current = None, True
     else:
@@ -442,11 +531,13 @@ def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, m
 
     cap_ms = 1000.0 / (fps_cap * AT_CAP) if fps_cap else 0.0
 
-    def commit(s, ms_at):
+    def commit(s, ms_at, at_limit=False):
         nonlocal disturbed
         # A run at the test's frame-rate limit hides what the setting costs (the PC was waiting,
         # not working): keep the estimate for that setting. This is not a disturbed test.
-        if any(ms <= cap_ms for ms in ms_at.values()):
+        # at_limit: a batch run itself sat at the limit. The times in ms_at are rebuilt on the first
+        # run's speed, which can be off (#75), so the batch's own times decide as well.
+        if at_limit or any(ms <= cap_ms for ms in ms_at.values()):
             log(f"  {s['label']}: the PC reached the test's limit of {fps_cap:.0f} FPS here, so its cost "
                 "can't be measured; using the estimate")
             return
@@ -471,6 +562,7 @@ def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, m
 
     # ---- no-restart batches ------------------------------------------------------
     deltas: dict[str, dict[int, float]] = {}    # key -> level -> ms relative to the player's settings
+    at_limit: set[str] = set()                  # settings with a batch run at the test's frame-rate limit
     for n in range(0, len(batched), BATCH_SIZE):
         chunk = batched[n:n + BATCH_SIZE]
         log(f"Measuring {len(chunk)} settings changes in one DCS run: "
@@ -493,12 +585,14 @@ def _measure_costs(mdl, current, cur_rung, before, measure, measure_fast, log, m
         batch_base = (first + last) / 2
         for (s, i, _), m in zip(chunk, ms[1:-1]):
             deltas.setdefault(s["key"], {})[i] = m - batch_base
+            if min(m, first, last) <= cap_ms:
+                at_limit.add(s["key"])
     for s in M.SETTINGS:
         if s["key"] in deltas:
             cur_i = M.level_index(s, current.get(s["key"], s["levels"][0]["v"]))
             ms_at = {cur_i: base_ms}
             ms_at.update({i: base_ms + d for i, d in deltas[s["key"]].items()})
-            commit(s, ms_at)
+            commit(s, ms_at, s["key"] in at_limit)
 
     # ---- one DCS launch per change -------------------------------------------------
     if single:

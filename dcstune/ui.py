@@ -437,6 +437,7 @@ class Engine:
                   "target_fps": target, "goal_chosen": own_goal, "fps_cap": cap_used, "target_reached": out["target_reached"],
                   "keep_current": out["keep_current"], "runs": launches,
                   "traded": out.get("traded"), "out_of_reach": out.get("out_of_reach"),     # goal out of reach (#70)
+                  "remeasured": out.get("remeasured"),     # the first run was slow and was done again (#75)
                   # The player's own V-Sync is on (monitor flying only); the runs were measured without it (#74).
                   "vsync": {"refresh": gpu.get("refresh")} if vsync else None,
                   "disturbed": out["disturbed"],
