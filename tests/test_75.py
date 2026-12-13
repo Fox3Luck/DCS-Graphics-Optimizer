@@ -96,3 +96,42 @@ def test_report_says_the_first_run_was_repeated():
     note = report.remeasured_note({"remeasured": {"avg_first": 64, "low_first": 56, "avg": 98, "low": 75}})
     assert "measured twice" in note and "64 FPS" in note and "98 FPS" in note
     assert report.remeasured_note({}) == ""
+
+
+def test_thorough_test_does_not_measure_the_costs_twice():
+    cur = _maxed()
+    pc = SlowFirstPC(cur, 78, 100)
+    batches = []
+
+    def batch(changes_list):
+        batches.append(len(changes_list))
+        return [pc.measure(c) for c in changes_list]
+
+    mdl = M.Model(78, 100, 2560, 1440)
+    out = optimize.run(mdl, cur, "nvidia", _goal_between(cur, 78, 100, 0.65), 16376, pc.measure, full=True,
+                       log=QUIET, measure_fast=pc.measure, measure_batch=batch)
+    assert out.get("remeasured")
+    clean_batches = []
+    pc2 = FakePC(cur, 78, 100)
+    optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", _goal_between(cur, 78, 100, 0.65), 16376, pc2.measure,
+                 full=True, log=QUIET, measure_fast=pc2.measure,
+                 measure_batch=lambda cl: (clean_batches.append(len(cl)), [pc2.measure(c) for c in cl])[1])
+    assert batches == clean_batches                 # the cost pass ran once, as in an undisturbed test
+    assert mdl.measured                              # and what it measured is still in the model
+
+
+def test_model_keeps_nothing_from_the_aborted_search():
+    cur = _maxed()
+    goal = _goal_between(cur, 78, 100, 0.65)
+    a, b = M.Model(78, 100, 2560, 1440), M.Model(78, 100, 2560, 1440)
+    _ = optimize.run(a, cur, "nvidia", goal, 16376, SlowFirstPC(cur, 78, 100).measure, log=QUIET)
+    _ = optimize.run(b, cur, "nvidia", goal, 16376, FakePC(cur, 78, 100).measure, log=QUIET)
+    assert set(a.__dict__) == set(b.__dict__)
+    assert abs(a.calibration - b.calibration) < 1e-6 if isinstance(a.calibration, float) else a.calibration == b.calibration
+
+
+def test_keeping_own_settings_says_nothing_about_a_trade():
+    cur = _maxed()
+    out = _run(SlowFirstPC(cur, 78, 100, slow_runs=5), cur, _goal_between(cur, 78, 100, 0.65))
+    if out["recommended"] is None and out["keep_current"]:
+        assert out["traded"] is None
