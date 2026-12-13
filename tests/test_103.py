@@ -64,3 +64,9 @@ def test_only_monitor_flying_with_vsync_on_counts():
 def test_monitor_rate_is_given_in_hz():
     note = report.vsync_note(_rep({"refresh": 144}, low=72))
     assert "144 Hz monitor" in note
+
+
+def test_no_measured_low_claims_nothing():
+    for low in (0, None):
+        note = report.vsync_note({"vsync": {"refresh": 60}, "before_result": {"p1_low_fps": low}})
+        assert "60 Hz monitor" in note and "at or above" not in note and "below 60" not in note
