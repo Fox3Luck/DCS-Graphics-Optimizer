@@ -290,7 +290,7 @@ class Engine:
                 "settings": fit,
                 "vr": bool(flat.get("VR.enable")), "recovered": self.recovered,
                 # V-Sync is on and the player flies on the monitor: the test measures without it (#74).
-                "vsync": bool(flat.get("graphics.sync")) and not flat.get("VR.enable"),
+                "vsync": vsync_on(flat),
                 "can_undo": bool(list_backups(self.profile["options"])) or bool(self._hud_state()),
                 "report": self._report()}
 
@@ -312,6 +312,7 @@ class Engine:
         from .optionslua import atomic_write
         started = time.time()
         flat, gpu = self._flat(), self.info["gpu"]
+        vsync = vsync_on(flat)      # read from the player's own settings, before the test changes anything
         self._flat_at_test = dict(flat)       # the player's real settings, for the audit file
         st = V.state(self.info, flat)
         vr_skipped = bool(st) and not self._vr_bench()
@@ -402,8 +403,7 @@ class Engine:
                   "keep_current": out["keep_current"], "runs": launches,
                   "traded": out.get("traded"), "out_of_reach": out.get("out_of_reach"),     # goal out of reach (#70)
                   # The player's own V-Sync is on (monitor flying only); the runs were measured without it (#74).
-                  "vsync": ({"refresh": gpu.get("refresh")} if flat.get("graphics.sync") and not st and not vr_skipped
-                            else None),
+                  "vsync": {"refresh": gpu.get("refresh")} if vsync else None,
                   "disturbed": out["disturbed"],
                   "before": rate.rate_settings(self.info, flat, machine, out["before"], target),
                   "machine": machine,
@@ -572,6 +572,13 @@ def browse_folder(title: str) -> str | None:
     except Exception:
         return None
     return picked[0] if picked else None
+
+
+def vsync_on(flat: dict) -> bool:
+    """The player's own DCS settings have V-Sync on and they fly on the monitor (#74). Every test run
+    switches V-Sync off, so the scorecard and the report say the numbers were measured without it.
+    In a headset the headset sets the pace, so a profile with VR on gets no note."""
+    return bool(flat.get("graphics.sync")) and not flat.get("VR.enable")
 
 
 def _measured_mhz(info: dict, before: dict) -> int | None:

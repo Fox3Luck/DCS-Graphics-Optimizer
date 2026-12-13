@@ -198,10 +198,10 @@ def vsync_note(rep: dict) -> str:
             'every run can be compared, and puts it back afterwards: the frame rates below were measured '
             'without it, and the tool does not change your V-Sync setting. ')
     if hz:
-        text += (f'With V-Sync on, DCS shows no more than your monitor&rsquo;s {hz:.0f} FPS, and when the PC '
-                 f'can&rsquo;t hold {hz:.0f} the frame rate can fall in steps instead of smoothly. ')
+        text += (f'With V-Sync on, DCS shows no more frames than your {hz:.0f} Hz monitor can display, and when '
+                 f'the PC can&rsquo;t hold {hz:.0f} FPS the frame rate can fall in steps instead of smoothly. ')
         if low and low < hz:
-            text += (f'The worst moments here ({low:.0f} FPS) are below {hz:.0f}, so that can happen on this PC '
+            text += (f'The worst moments here ({low:.0f} FPS) are below {hz:.0f} FPS, so that can happen on this PC '
                      'and can feel like stutter. ')
         else:
             text += f'The worst moments here stayed at or above {hz:.0f} FPS, so it should rarely happen. '
@@ -290,10 +290,7 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
         h.append(f'<p class="note err">Other programs were using {rep["vram_other_mb"] / 1024:.1f} GB of video memory '
                  'before DCS started. The video memory figures below include them, and the recommendation may be '
                  'more cautious than needed. For the most accurate result, close them and run the test again.</p>')
-    if cap_note(rep):
-        h.append(cap_note(rep))
-    if vsync_note(rep):
-        h.append(vsync_note(rep))
+    h.extend(n for n in (cap_note(rep), vsync_note(rep)) if n)
     h.extend(out_of_reach_note(rep, has))
 
     cols = [("Before" if has else "Your settings", before, br, ob)] + ([("Recommended", after, ar, oa)] if has else [])

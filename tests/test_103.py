@@ -1,7 +1,7 @@
 # DCS Graphics Optimizer - Fox3 Managed Solutions Inc.
 # Created 2026-12-13. Tests for 1.0.3: the report says when the player's V-Sync is on, because the test
 # measures without it (#74).
-from dcstune import report
+from dcstune import report, ui
 
 
 def _rep(vsync, low=72.0, after_low=None):
@@ -25,7 +25,7 @@ def test_note_says_measured_without_and_setting_left_alone():
 
 def test_low_below_refresh_warns_of_stutter():
     note = report.vsync_note(_rep({"refresh": 144}, low=72))
-    assert "72 FPS" in note and "below 144" in note and "stutter" in note
+    assert "72 FPS" in note and "below 144 FPS" in note and "stutter" in note
 
 
 def test_low_at_or_above_refresh_reassures():
@@ -47,3 +47,20 @@ def test_note_is_in_the_report_page():
     html = report.fragment(_rep({"refresh": 60}, low=45))
     assert "V-Sync is switched on" in html
     assert "V-Sync" not in report.fragment(_rep(None, low=45))
+
+
+def test_report_page_with_a_recommendation_has_the_note():
+    assert "V-Sync is switched on" in report.fragment(_rep({"refresh": 144}, low=45, after_low=66))
+
+
+def test_only_monitor_flying_with_vsync_on_counts():
+    assert ui.vsync_on({"graphics.sync": True}) is True
+    assert ui.vsync_on({"graphics.sync": True, "VR.enable": False}) is True
+    assert ui.vsync_on({"graphics.sync": False}) is False
+    assert ui.vsync_on({}) is False
+    assert ui.vsync_on({"graphics.sync": True, "VR.enable": True}) is False      # the headset sets the pace
+
+
+def test_monitor_rate_is_given_in_hz():
+    note = report.vsync_note(_rep({"refresh": 144}, low=72))
+    assert "144 Hz monitor" in note
