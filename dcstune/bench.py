@@ -33,6 +33,10 @@ SCENES = [
 # Only when the player asked for it (issues #23, #35): a slow helicopter low along the runway of a
 # busy airfield. The camera sits well behind and above so the vehicles, aircraft and smoke ahead are in view.
 BUSY_SCENE = {"name": "busy", "unit": "TUNE-BUSY-1", "back": 60, "up": 22}
+# Only when the player asked for it (#71): the low pass over the town seen from the pilot's seat of the
+# test aircraft, which the player sits in and which flies by itself. It comes first, while the aircraft
+# has flown hands-off for the shortest time; the outside view of the same pass follows.
+COCKPIT_SCENE = {"name": "cockpit", "unit": "TUNE-CITY-1", "cockpit": True}
 BATCH_SETTLE_SEC = 10     # wait before timing in every measured no-restart trial
 QUICK_EXIT_SEC = 45       # DCS gone this fast without a result = it never really started
 EXIT_GRACE_SEC = 45       # result written: how long DCS gets to close itself before the tool closes it
@@ -685,7 +689,8 @@ def free_port() -> int:
 class Bench:
     def __init__(self, profile: dict, exe: Path, scene_sec: int = 25, settle_sec: int = 20,
                  timeout: int = 600, log=print, vr: bool = False, vram_total_mb: float = 0, scene=None,
-                 busy: bool = False, close_pimax: bool = False):
+                 busy: bool = False, close_pimax: bool = False, cockpit: bool = False):
+        self.cockpit = bool(cockpit)       # add the scene from the pilot's seat (#71)
         self.close_pimax = bool(close_pimax)   # the player agreed to close Pimax Home for the test
         self.pimax_closed = False
         self.scene = scene                 # the player's map and aircraft (issue #23); None = the default test
@@ -774,8 +779,16 @@ class Bench:
         if self.busy and not getattr(self, "_busy_time_added", False):
             self.timeout += 60                 # the fourth scene and its 160 units need about half a minute more
             self._busy_time_added = True
-        self.scene_used = scenes.write_mission(self.scene, self.mission_dst, self.busy)
+        self.cockpit = self.cockpit and not self.vr and scenes.cockpit_ok(self.scene, self.profile_dir)
+        if self.cockpit and not getattr(self, "_cockpit_time_added", False):
+            self.timeout += 45                 # one more scene in every DCS start
+            self._cockpit_time_added = True
+        self.scene_used = scenes.write_mission(self.scene, self.mission_dst, self.busy, self.cockpit)
         return self
+
+    def scene_list(self) -> list[dict]:
+        """The scenes every DCS start of this test flies, in order."""
+        return ([COCKPIT_SCENE] if self.cockpit else []) + SCENES + ([BUSY_SCENE] if self.busy else [])
 
     def _install_hook(self):
         """A fresh copy of the hook with a new key. Done before every DCS start: the hook deletes
@@ -1164,7 +1177,7 @@ class Bench:
             return json.dumps(dict({
                 "key": self.key, "not_after": int(time.time()) + DIRECTIVE_VALID_SEC,
                 "password": secrets.token_hex(16), "port": free_port(),
-                "mission": str(self.mission_dst), "scenes": SCENES + ([BUSY_SCENE] if self.busy else []),
+                "mission": str(self.mission_dst), "scenes": self.scene_list(),
                 "scene_sec": SHORT_SCENE_SEC if short else self.scene_sec,
                 "scene_lead_sec": SHORT_LEAD_SEC if short else 4, "settle_sec": self.settle_sec,
                 "total_timeout": timeout - 30,

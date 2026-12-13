@@ -91,6 +91,12 @@ local cfg = {
   tag           = tostring(D.tag or "run"),
 }
 
+local COCKPIT_VIEW_CMD = 7      -- iCommandViewCockpit, the F1 key
+local SINGLE = false            -- a cockpit scene: single player instead of a local hosted session
+for _, sc in ipairs(D.scenes) do
+  if type(sc) == "table" and sc.cockpit == true then SINGLE = true end
+end
+
 local function now()
   if DCS.getRealTime then return DCS.getRealTime() end
   return os.clock()
@@ -328,6 +334,22 @@ local function tryHost()
   state.trial_t0 = os.time()
 end
 
+-- The cockpit scene (#71) needs the player in an aircraft. Hosting cannot do that from a hook (the
+-- host stays on the coalition screen), so a test with a cockpit scene starts the same bundled
+-- mission in single player, where the aircraft marked as the player's is entered without a click.
+-- Nothing is hosted and no port is opened in this mode.
+local function startSingle()
+  state.host_tries = state.host_tries + 1
+  if type(DCS.startMission) ~= "function" then state.hosted = true; finish(false, "DCS.startMission missing"); return end
+  state.hosting = true                -- our own mission may start inside this call
+  local ok, ret = pcall(function() return DCS.startMission(D.mission) end)
+  state.hosting = false
+  L("DCS.startMission ok=" .. tostring(ok) .. " ret=" .. tostring(ret))
+  if not ok then state.hosted = true; finish(false, "single-player start failed"); return end
+  state.hosted = true
+  state.trial_t0 = os.time()
+end
+
 -- Position + heading of a named AI unit. Polled a few times a second only; the camera is
 -- extrapolated in between so the per-frame cost of the benchmark itself stays negligible.
 -- Two sources: the export state (LoGetWorldObjects), and as a fallback the mission's own
@@ -458,12 +480,27 @@ local function setCamera(scene, t)
   end)
 end
 
+-- A cockpit scene is seen from the pilot's seat of the player's own aircraft (F1); every other
+-- scene uses the free camera. The view is switched only when the kind of scene changes.
+local function setView(scene)
+  local want = scene.cockpit and COCKPIT_VIEW_CMD or cfg.view_cmd
+  if state.view_cmd == want then return end
+  state.view_cmd = want
+  local ok = pcall(function() Export.LoSetCommand(want) end)
+  L("view command " .. want .. " ok=" .. tostring(ok))
+end
+
 local function startScene(i, t)
   state.scene_i, state.scene_t0, state.last = i, t, nil
   state.subj, state.vel = nil, { x = 0, y = 0, z = 0 }
   local scene = D.scenes[i]
   state.results[i] = { name = tostring(scene.name), ms = {} }
-  if not updateSubject(scene, t) then finish(false, "unit not found: " .. tostring(scene.unit)); return end
+  if not updateSubject(scene, t) then
+    finish(false, scene.cockpit and "the aircraft did not stay in the air for the cockpit scene"
+                  or ("unit not found: " .. tostring(scene.unit)))
+    return
+  end
+  setView(scene)
   L("scene " .. i .. " '" .. tostring(scene.name) .. "' start")
 end
 
@@ -551,7 +588,7 @@ function h.onSimulationFrame()
       state.applied = applyOptions(trials[state.trial_i].set)
       L("trial " .. state.trial_i .. "/" .. #trials .. " options: " .. state.applied)
       state.host_tries = 0
-      tryHost()
+      if SINGLE then startSingle() else tryHost() end
     elseif state.host_next and os.time() >= state.host_next then
       tryHost()                                    -- the options are already set; only host again
     end
@@ -569,7 +606,8 @@ function h.onSimulationFrame()
       local settle = tonumber(trials[state.trial_i].settle_sec) or cfg.settle_sec
       state.ready_at = t + settle
       pcall(function() DCS.setPause(false) end)
-      pcall(function() Export.LoSetCommand(cfg.view_cmd) end)
+      state.view_cmd = nil
+      setView(D.scenes[1])
       updateSubject(D.scenes[1], t)
       L("world up; settling " .. settle .. "s")
     elseif elapsed > cfg.start_timeout then
@@ -591,14 +629,14 @@ function h.onSimulationFrame()
     return
   end
   if state.scene_i == 0 then
-    setCamera(D.scenes[1], t)
+    if not D.scenes[1].cockpit then setCamera(D.scenes[1], t) end
     if t >= state.ready_at then startScene(1, t) end
     return
   end
 
   local scene = D.scenes[state.scene_i]
   if state.frames % 12 == 0 then updateSubject(scene, t) end
-  setCamera(scene, t)
+  if not scene.cockpit then setCamera(scene, t) end
   local since = t - state.scene_t0
   if since >= cfg.scene_lead then
     if state.last then

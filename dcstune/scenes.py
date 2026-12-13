@@ -96,10 +96,55 @@ def installed(install_root, profile_path=None) -> dict:
     return {"maps": maps, "aircraft": planes}
 
 
-def write_mission(pick, dst: Path, busy: bool = False) -> tuple[str, str]:
+COCKPIT_UNIT = "TUNE-CITY-1"      # the aircraft of the low pass over the town; the cockpit scene is flown in it
+
+
+def cockpit_ok(pick, profile_path=None) -> bool:
+    """Can the cockpit scene (#71) be flown with this pick? The player sits in the test aircraft and
+    it flies the low pass by itself, hands off. A helicopter does not stay in the air that way, and
+    an aircraft the player switched off in the module manager can be filmed but not entered."""
+    pick = valid(pick) or DEFAULT
+    plane = index()["aircraft"].get(pick[1]) or {}
+    if plane.get("helicopter"):
+        return False
+    off = switched_off(profile_path)
+    return not any(f.lower() in off for f in plane.get("folders") or [pick[1]])
+
+
+def cockpit_mission(miz: bytes) -> bytes:
+    """The same mission with the low-pass aircraft handed to the player (#71): single player then
+    starts in its cockpit, in the air, with no click. Only that one value is changed. Raises
+    ValueError when the mission does not have the aircraft where it is expected."""
+    import re
+    src = zipfile.ZipFile(io.BytesIO(miz))
+    text = src.read("mission").decode("utf-8")
+    name = f'["name"]="{COCKPIT_UNIT}"'
+    if text.count(name) != 1 or '"Player"' in text or '"Client"' in text:
+        raise ValueError("test mission has no single low-pass aircraft to sit in")
+    at = text.index(name)
+    skill = re.compile(r'\["skill"\]="[^"]*"').search(text, at)        # keys are written in alphabetical order
+    if not skill or skill.start() - at > 1500 or '["name"]=' in text[at + len(name):skill.start()]:
+        raise ValueError("test mission: the low-pass aircraft has no skill value")
+    text = text[:skill.start()] + '["skill"]="Player"' + text[skill.end():]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in src.namelist():
+            z.writestr(n, text.encode("utf-8") if n == "mission" else src.read(n))
+    return buf.getvalue()
+
+
+def write_mission(pick, dst: Path, busy: bool = False, cockpit: bool = False) -> tuple[str, str]:
     """Put the mission for this pick at dst and return the pick that was really used. Anything the
     pack does not hold falls back to the default mission, so a test can always run. With busy, the
-    version with the busy airfield is written; ask busy_ok() first, there is no fallback for it."""
+    version with the busy airfield is written; ask busy_ok() first, there is no fallback for it.
+    With cockpit, the low-pass aircraft is the player's (ask cockpit_ok() first)."""
+    used = _write_mission(pick, dst, busy)
+    if cockpit:
+        Path(dst).write_bytes(cockpit_mission(Path(dst).read_bytes()))
+    return used
+
+
+def _write_mission(pick, dst: Path, busy: bool = False) -> tuple[str, str]:
     pick = valid(pick)
     if busy and not busy_ok(pick):
         raise ValueError("no busy version of this test")

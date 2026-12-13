@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from html import escape as e
 
-SCENE_LABELS = {"city": "City pass", "airfield": "Airfield ramp", "clouds": "Cloud layer", "busy": "Busy airfield"}
+SCENE_LABELS = {"city": "City pass", "airfield": "Airfield ramp", "clouds": "Cloud layer", "busy": "Busy airfield",
+                "cockpit": "City pass, from the cockpit"}
 
 # Shared by the window and the saved page. A and B must not look the same.
 CSS = """
