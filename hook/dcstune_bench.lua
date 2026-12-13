@@ -345,7 +345,7 @@ local function startSingle()
   local ok, ret = pcall(function() return DCS.startMission(D.mission) end)
   state.hosting = false
   L("DCS.startMission ok=" .. tostring(ok) .. " ret=" .. tostring(ret))
-  if not ok then state.hosted = true; finish(false, "single-player start failed"); return end
+  if not ok or ret == false then state.hosted = true; finish(false, "single-player start failed"); return end
   state.hosted = true
   state.trial_t0 = os.time()
 end
@@ -606,7 +606,8 @@ function h.onSimulationFrame()
       state.host_tries = 0
       if SINGLE then startSingle() else tryHost() end
     elseif state.host_next and os.time() >= state.host_next then
-      tryHost()                                    -- the options are already set; only host again
+      -- the options are already set; only start again (a cockpit test never hosts)
+      if SINGLE then startSingle() else tryHost() end
     end
     return
   end

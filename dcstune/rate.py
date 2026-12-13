@@ -26,7 +26,7 @@ def _fingerprint(info: dict, options: dict) -> dict:
         fp["scene"] = list(pick)
     if info.get("bench_busy") is True and scenes.busy_ok(pick):
         fp["busy"] = True       # a fourth, much heavier scene: its own set of numbers too
-    if info.get("bench_cockpit") is True and scenes.cockpit_ok(pick):
+    if info.get("bench_cockpit") is True and not st and scenes.cockpit_ok(pick):     # never flown in a headset
         fp["cockpit"] = True    # the scene from the pilot's seat (#71): its own set of numbers as well
     return fp
 

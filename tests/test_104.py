@@ -102,3 +102,11 @@ def test_cockpit_choice_is_saved_refused_for_helicopters_and_shown_on_the_scorec
             e.set_cockpit(True)
     assert "with the cockpit scene" in report._meta({"cockpit": True, "kind": "Test and optimize"})
     assert report.SCENE_LABELS["cockpit"]
+
+
+def test_headset_calibration_is_never_marked_cockpit(monkeypatch):
+    from dcstune import rate
+    info = {"gpu": {"name": "g"}, "cpu": "c", "bench_cockpit": True}
+    assert rate._fingerprint(info, {}).get("cockpit") is True
+    monkeypatch.setattr(rate.V, "state", lambda i, o: {"headset": "h", "render_quality": 1.0})
+    assert "cockpit" not in rate._fingerprint(info, {})
