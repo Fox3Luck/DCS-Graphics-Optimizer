@@ -7,6 +7,8 @@ a ``measure(changes) -> summary`` callable, so it can be tested with a fake.
 """
 from __future__ import annotations
 
+import copy
+
 from . import model as M
 from . import vr as V
 
@@ -223,7 +225,6 @@ def run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total_
     player's own settings as an improvement). Then the player's settings are measured again, and if
     the repeat confirms it, the search starts over from the repeat. The search restarts once at most;
     the costs a thorough test measured are kept."""
-    import copy
     kw = dict(measure_fast=measure_fast, measure_batch=measure_batch, steps=steps, extra=extra, mode=mode,
               fps_cap=fps_cap, vr_hz=vr_hz)
     start = copy.deepcopy(mdl.__dict__)               # the model before the first run taught it anything
@@ -289,7 +290,6 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
         if not again.get("held_back") and again["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
             log(f"  Confirmed: your settings now measure {again['avg_fps']:.0f} FPS. The first run is set aside "
                 "and the test continues from this one.")
-            import copy
             raise _FirstRunOff(before, again, copy.deepcopy(mdl.measured), disturbed, costs_done)
         log("  The repeat matches the first run, so it stands.")
     low_ratio = max(0.4, min(0.95, before["p1_low_fps"] / before["avg_fps"]))
