@@ -83,6 +83,8 @@ def _meta(rep: dict) -> str:
         bits.append("flown with " + str(rep.get("scene_label")))
     if rep.get("busy"):                     # the fourth scene (#23, #35)
         bits.append("with the busy airfield scene")
+    if rep.get("cockpit"):                  # the scene from the pilot's seat (#71)
+        bits.append("with the cockpit scene")
     if rep.get("created"):
         bits.append(rep["created"])
     if rep.get("duration_min"):
@@ -399,7 +401,8 @@ def _footer(rep: dict) -> str:
     where = (e(str(rep.get("scene_label"))) if rep.get("scene") and rep.get("scene_label")
              else "the free Su-25T over the Caucasus map")
     busy = " and a busy airfield" if rep.get("busy") else ""
-    return (f"Frame rates were measured on this PC in fixed scenes flown with {where} (a city pass, an airfield "
+    seat = "the same city pass from the pilot's seat, " if rep.get("cockpit") else ""
+    return (f"Frame rates were measured on this PC in fixed scenes flown with {where} ({seat}a city pass, an airfield "
             f"ramp, a cloud layer{busy}).")
 
 

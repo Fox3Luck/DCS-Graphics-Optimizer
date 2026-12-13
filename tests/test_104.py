@@ -81,3 +81,24 @@ def test_cockpit_scene_comes_first_and_only_when_asked():
     b.cockpit, b.busy = True, True
     assert [s["name"] for s in b.scene_list()] == ["cockpit", "city", "airfield", "clouds", "busy"]
     assert b.scene_list()[0]["cockpit"] is True and b.scene_list()[0]["unit"] == scenes.COCKPIT_UNIT
+
+
+def test_cockpit_choice_is_saved_refused_for_helicopters_and_shown_on_the_scorecard(tmp_path, monkeypatch):
+    from dcstune import ui, report
+    e = ui.Engine.__new__(ui.Engine)
+    (tmp_path / "Config").mkdir()
+    e.profile = {"name": "DCS", "path": str(tmp_path), "options": str(tmp_path / "Config" / "options.lua")}
+    e.info = {"bench_scene": None}
+    monkeypatch.setattr(ui.Engine, "_use_prefs", lambda self: self.info.update(
+        bench_cockpit=__import__("dcstune.prefs", fromlist=["x"]).get_pref(self.profile, "bench_cockpit") is True))
+    assert e._cockpit_on(None) is False
+    assert "pilot's seat" in e.set_cockpit(True) and e._cockpit_on(None) is True
+    assert e._cockpit_on(None, in_headset=True) is False          # not in a headset test
+    assert "off" in e.set_cockpit(False) and e._cockpit_on(None) is False
+    heli = next((k for k, a in scenes.index()["aircraft"].items() if a.get("helicopter")), None)
+    if heli:
+        e.info["bench_scene"] = ["caucasus", heli]
+        with pytest.raises(ValueError):
+            e.set_cockpit(True)
+    assert "with the cockpit scene" in report._meta({"cockpit": True, "kind": "Test and optimize"})
+    assert report.SCENE_LABELS["cockpit"]

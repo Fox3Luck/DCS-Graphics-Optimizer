@@ -113,6 +113,9 @@
     <p class="hidden" id="busy-line" style="margin:4px 0 2px"><label title="Adds a fourth scene to every run: an airfield with about 150 moving vehicles, aircraft passing overhead, helicopters and fires. Nothing shoots, so every run plays the same. It shows your frame rate with more on screen. It is not expected to change the recommendations: the graphics card usually still sets the frame rate, and a full multiplayer server is far heavier than any repeatable test.">
       <input type="checkbox" id="busy-box"> Add a busy airfield scene</label>
       <span class="sub" id="busy-hint"></span></p>
+    <p class="hidden" id="cockpit-line" style="margin:4px 0 2px"><label title="Adds a scene to every run: the low pass over the town seen from the pilot's seat of the test aircraft, with its displays and mirrors. Most flying is done from the cockpit, and the cockpit has costs of its own that an outside camera does not show. DCS runs the test as a single-player flight for this; the aircraft flies by itself and you don't touch anything. Each run takes about half a minute longer.">
+      <input type="checkbox" id="cockpit-box"> Also test from the cockpit</label>
+      <span class="sub" id="cockpit-hint"></span></p>
   </fieldset>
   <div class="actions">
     <button class="primary" id="quick">Test and optimize (10 to 20 min)</button>
@@ -356,6 +359,9 @@ function showGoals(sc) {
   $("busy-line").classList.toggle("hidden", !(s && s.busy_ok));
   $("busy-box").checked = !!(s && s.busy);
   $("busy-hint").textContent = s && s.busy ? "Shows your frame rate with more on screen. It is not expected to change the recommendations." : "";
+  $("cockpit-line").classList.toggle("hidden", !(s && s.cockpit_ok));
+  $("cockpit-box").checked = !!(s && s.cockpit);
+  $("cockpit-hint").textContent = s && s.cockpit ? "The recommendations take the view from the pilot's seat into account." : "";
   $("vrtest-line").classList.toggle("hidden", !sc.vr_choice);
   if (sc.vr_choice) $("vrtest-pick").value = sc.vr_tested ? "1" : "";
   $("vrtest-ask").classList.toggle("hidden", !(sc.vr_choice && sc.vr_tested));
@@ -388,6 +394,10 @@ const sendScene = async () => {
 };
 $("busy-box").onchange = async () => {
   try { note((await api("/api/busy", { on: $("busy-box").checked })).message); await refresh(); }
+  catch (e) { note(e.message, true); await refresh(); }
+};
+$("cockpit-box").onchange = async () => {
+  try { note((await api("/api/cockpit", { on: $("cockpit-box").checked })).message); await refresh(); }
   catch (e) { note(e.message, true); await refresh(); }
 };
 $("scene-plane").onchange = sendScene;

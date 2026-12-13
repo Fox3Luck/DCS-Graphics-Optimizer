@@ -45,6 +45,7 @@ class Engine:
         self.info["fps_goal"] = prefs.get_pref(self.profile, "fps_goal")
         self.info["bench_scene"] = prefs.get_pref(self.profile, "bench_scene")
         self.info["bench_busy"] = prefs.get_pref(self.profile, "bench_busy") is True
+        self.info["bench_cockpit"] = prefs.get_pref(self.profile, "bench_cockpit") is True      # #71
         self.info["cpu_measured"] = prefs.get_pref(self.profile, "cpu_measured")     # #67
         self.vr_in_headset = prefs.get_pref(self.profile, "vr_in_headset") is True
 
@@ -158,6 +159,30 @@ class Engine:
                     "thousands of units and scripts, which a repeatable test can't copy. Use this scene to see your "
                     "frame rate with more on screen, and the frame-rate goal to leave room for multiplayer.")
         return "The busy airfield scene is off. The test flies the three standard scenes."
+
+    def _cockpit_on(self, scene, in_headset: bool = False) -> bool:
+        """Does this test fly the scene from the pilot's seat (#71)? The player asked for it, the aircraft
+        can be entered and flies by itself, and the test runs on the monitor."""
+        from . import scenes
+        return (self.info.get("bench_cockpit") is True and not in_headset
+                and scenes.cockpit_ok(scene, self.profile["path"]))
+
+    def set_cockpit(self, on) -> str:
+        """Add the scene from the pilot's seat to the test, or take it out (#71)."""
+        from . import prefs, scenes
+        on = on is True
+        if on and not scenes.cockpit_ok(self.info.get("bench_scene"), self.profile["path"]):
+            raise ValueError("The cockpit scene can't be flown with this aircraft: it has to stay in the air by "
+                             "itself (helicopters don't), and it must not be switched off in DCS's module manager.")
+        prefs.set_pref(self.profile, "bench_cockpit", on)
+        self._use_prefs()
+        if on:
+            return ("The test now adds a scene from the pilot's seat: the low pass over the town, seen from the "
+                    "cockpit of the test aircraft, with its displays and mirrors as DCS starts them. Each run takes "
+                    "about half a minute longer. DCS runs this test as a single-player flight with you in the "
+                    "aircraft, which flies by itself; you don't need to touch anything. The recommendations then "
+                    "take the cockpit view into account as well.")
+        return "The cockpit scene is off. The test flies the three standard scenes from outside."
 
     def set_scene(self, map_key, aircraft) -> str:
         """The map and aircraft the test flies (#23); anything not offered goes back to the default."""
@@ -302,6 +327,7 @@ class Engine:
             pick = scenes.DEFAULT
         combos = {k: m["aircraft"] for k, m in scenes.index()["maps"].items()}
         return {"busy": self.info.get("bench_busy") is True and scenes.busy_ok(pick), "busy_ok": scenes.busy_ok(pick),
+                "cockpit": self._cockpit_on(pick), "cockpit_ok": scenes.cockpit_ok(pick, self.profile["path"]),
                 "map": pick[0], "aircraft": pick[1], "label": scenes.label(pick),
                 "default": pick == scenes.DEFAULT, "maps": have["maps"], "aircraft_list": have["aircraft"],
                 "combos": combos}
@@ -357,12 +383,20 @@ class Engine:
         busy = self.info.get("bench_busy") is True and scenes.busy_ok(scene)
         if busy:
             log("With the busy airfield scene (your own choice).")
+        cockpit = self._cockpit_on(scene, in_headset=bool(st))
+        if cockpit:
+            log("With the scene from the pilot's seat (your own choice). DCS starts a single-player flight for it; "
+                "the aircraft flies by itself.")
+        elif self.info.get("bench_cockpit") is True:
+            log("The scene from the pilot's seat is left out: it needs a test on the monitor with an aircraft "
+                "that flies by itself and is not switched off in DCS's module manager.")
         from .bench import fps_cap
         cap = fps_cap(own_goal or goal)
         log(f"The test runs with the frame rate limited to {cap} FPS (twice your goal), so the graphics card is "
             "not driven harder than it needs to be.")
         with Bench(self.profile, exe, log=log, vr=bool(st), vram_total_mb=gpu.get("vram_mb") or 0, scene=scene,
-                   busy=busy, **({"close_pimax": True} if getattr(self, "close_pimax", False) else {})) as b:
+                   busy=busy, **({"cockpit": True} if cockpit else {}),
+                   **({"close_pimax": True} if getattr(self, "close_pimax", False) else {})) as b:
             b.fps_cap = cap
             cap_used = min(cap, st["hz"]) if st and st.get("hz") else cap
             out = optimize.run(mdl, flat, vendor, goal,
@@ -398,6 +432,7 @@ class Engine:
                   "hardware": rate.hardware_summary(self.info, flat),
                   "vr": bool(st), "vr_skipped": vr_skipped,
                   "scene": list(scene) if scene else None, "scene_label": scenes.label(scene), "busy": busy,
+                  "cockpit": cockpit,
                   "costs": optimize.measured_costs(mdl, base_ms),
                   "target_fps": target, "goal_chosen": own_goal, "fps_cap": cap_used, "target_reached": out["target_reached"],
                   "keep_current": out["keep_current"], "runs": launches,
@@ -757,7 +792,7 @@ class App:
                 if self.job["state"] == "running":
                     raise RuntimeError("A test is running; pick the headset after it finishes.")
             return {"message": self.engine.set_headset(body.get("name"))}
-        if method == "POST" and path in ("/api/headset-hz", "/api/goal", "/api/vr-goal", "/api/scene", "/api/vr-test", "/api/busy"):
+        if method == "POST" and path in ("/api/headset-hz", "/api/goal", "/api/vr-goal", "/api/scene", "/api/vr-test", "/api/busy", "/api/cockpit"):
             with self.lock:
                 if self.job["state"] == "running":
                     raise RuntimeError("A test is running; change the goal after it finishes.")
@@ -767,6 +802,8 @@ class App:
                 return {"message": self.engine.set_vr_test(body.get("in_headset"))}
             if path == "/api/busy":
                 return {"message": self.engine.set_busy(body.get("on"))}
+            if path == "/api/cockpit":
+                return {"message": self.engine.set_cockpit(body.get("on"))}
             if path == "/api/scene":
                 return {"message": self.engine.set_scene(body.get("map"), body.get("aircraft"))}
             if path == "/api/vr-goal":
