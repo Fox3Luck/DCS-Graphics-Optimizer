@@ -392,6 +392,24 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
             break
         if not feasible and attempt >= 2:
             break
+    if checks_left == MAX_FIRST_CHECKS and not before.get("held_back") and not at_cap(before):
+        # Nothing has questioned the first run so far, and on a PC that needs lighter settings nothing
+        # could: every setup tried was lighter than the player's own (#75). One short run of the
+        # player's settings settles it. A short run is not an exact match for a full one, so it only
+        # decides whether a full repeat is worth its time.
+        checks_left -= 1
+        log("Checking your current settings once more (short run)...")
+        quick = (measure_fast or measure)(None)
+        if not quick.get("held_back") and quick["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
+            log(f"  They now run at {quick['avg_fps']:.0f} FPS where the first run measured "
+                f"{before['avg_fps']:.0f}. Something else may have slowed the PC during the first run. "
+                "Measuring your current settings again...")
+            again = measure(None)
+            if not again.get("held_back") and again["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
+                log(f"  Confirmed: your settings now measure {again['avg_fps']:.0f} FPS. The first run is set "
+                    "aside and the test continues from this one.")
+                raise _FirstRunOff(before, again, copy.deepcopy(mdl.measured), disturbed, costs_done)
+            log("  The repeat matches the first run, so it stands.")
     cur_quality = mdl.quality(current, cur_rung)
     # When the player's settings already hold the goal, only replace them with something
     # that is clearly better looking AND holds the goal outright (no noise allowance):

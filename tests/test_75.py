@@ -154,3 +154,48 @@ def test_cost_at_the_frame_rate_limit_is_not_trusted_even_when_the_first_run_was
                             lines.append, batch, fps_cap=120.0)
     assert not any(s["key"] in mdl.measured for s in batchable)
     assert any("reached the test's limit" in l for l in lines)
+
+
+def _weak(cur):
+    """A PC that cannot hold the goal with the player's settings: every setup the search tries is lighter."""
+    return FakePC(cur, 30, 60), SlowFirstPC(cur, 30, 60)
+
+
+def test_end_of_test_recheck_catches_a_slow_first_run_on_a_pc_that_needs_lighter_settings():
+    cur = _maxed()
+    clean_pc, slow_pc = _weak(cur)
+    true = clean_pc.measure(None); clean_pc.calls.clear()
+    goal = true["p1_low_fps"] * 1.6                    # out of reach for the player's settings either way
+    lines = []
+    out = _run(slow_pc, cur, goal, log=lines.append)
+    assert out.get("remeasured"), lines
+    assert abs(out["before"]["avg_fps"] - true["avg_fps"]) < 0.01
+    assert any("once more (short run)" in l for l in lines)
+    clean = _run(clean_pc, cur, goal)
+    assert (out["recommended"] or {}).get("changes") == (clean["recommended"] or {}).get("changes")
+    assert out["keep_current"] == clean["keep_current"]
+
+
+def test_end_of_test_recheck_costs_one_short_run_when_nothing_is_wrong():
+    cur = _maxed()
+    pc, _ = _weak(cur)
+    fast = []
+    out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 200, 16376, pc.measure, log=QUIET,
+                       measure_fast=lambda c: (fast.append(c), pc.measure(c))[1])
+    assert fast == [None] and "remeasured" not in out
+    assert pc.calls.count(None) == 2                   # the first run and the short check, nothing more
+
+
+def test_no_end_of_test_recheck_after_a_repeat_already_stood_or_at_the_limit():
+    cur = _maxed()
+    pc = SlowFirstPC(cur, 78, 100, slow_runs=5)       # a no-lighter setup triggers the repeat, which stands
+    fast = []
+    _ = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", _goal_between(cur, 78, 100, 0.65), 16376,
+                     pc.measure, log=QUIET, measure_fast=lambda c: (fast.append(c), pc.measure(c))[1])
+    assert fast in ([], [None])                        # at most the one short check
+    capped = FakePC(cur, 400, 400)
+    fast2 = []
+    _ = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 60, 16376,
+                     lambda c: dict(capped.measure(c), avg_fps=120.0, p1_low_fps=110.0), log=QUIET, fps_cap=120.0,
+                     measure_fast=lambda c: (fast2.append(c), capped.measure(c))[1])
+    assert fast2 == []                                 # at the test's limit the first run says "at least"

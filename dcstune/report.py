@@ -222,7 +222,7 @@ def remeasured_note(rep: dict) -> str:
     if not r:
         return ""
     return (f'<p class="note">Your current settings were measured twice. The first run showed {r["avg_first"]} FPS '
-            f'({r["low_first"]} in the worst moments), but a setup that is no lighter then ran clearly faster, so '
+            f'({r["low_first"]} in the worst moments), but a later run showed they are clearly faster than that, so '
             f'your settings were measured again: {r["avg"]} FPS ({r["low"]} in the worst moments). Something else '
             'was probably using the PC during the first run. This report uses the second measurement. '
             'For the most accurate result, close other programs before a test.</p>')

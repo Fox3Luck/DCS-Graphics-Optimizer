@@ -876,12 +876,10 @@ def test_a_headset_capped_result_leads_to_a_better_picture_not_the_floor():
     cur = _current()
     pc = FakePC(cur, 160, 140)
     logs = []
-    starved = {"first": True}
     def measure(changes):
         r = _capped(pc, 90)(changes)
-        if changes is None and starved["first"]:      # the first reading was starved of video memory
-            starved["first"] = False
-            return dict(r, avg_fps=20.0, p1_low_fps=8.0)
+        if changes is None:      # the player's own settings are starved of video memory, every time they run
+            return dict(r, avg_fps=20.0, p1_low_fps=8.0)       # (a one-off slow first run is #75's business)
         return r
     out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 45, 16376, measure, log=logs.append, fps_cap=90)
     rec = out["recommended"]
