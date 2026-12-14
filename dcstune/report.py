@@ -228,6 +228,35 @@ def remeasured_note(rep: dict) -> str:
             'For the most accurate result, close other programs before a test.</p>')
 
 
+SOFT_SCALE = 0.62        # DLSS Balanced and below, FSR below about 60%: softness you can see
+
+
+def render_text(card: dict) -> str:
+    """' (drawn at 1280 x 720, shown at 2560 x 1440)' after the upscaler's name (#65)."""
+    r = card.get("render")
+    if not r:
+        return ""
+    if r.get("w"):
+        return f'<br><span class="sub">drawn at {r["w"]} x {r["h"]}, shown at {r["out_w"]} x {r["out_h"]}</span>'
+    return f'<br><span class="sub">drawn at {r["scale"] * 100:.0f}% of the picture size, then enlarged</span>'
+
+
+def sharpness_note(before: dict, after: dict | None) -> str:
+    """The recommendation gets its frame rate from drawing a smaller picture than the player has now, small
+    enough to see (#65): say that it trades sharpness for detail, and how to keep the sharp picture."""
+    if not after:
+        return ""
+    new, old = (after.get("render") or {}).get("scale"), (before.get("render") or {}).get("scale") or 1.0
+    if not new or new > SOFT_SCALE or new >= old - 0.01:
+        return ""
+    return ('<p class="note">This recommendation trades sharpness for detail. Much of its frame rate comes from '
+            f'{e(str(after.get("aa") or "the upscaler"))} drawing a smaller picture and enlarging it, and that room '
+            'is spent on higher detail settings. Distant aircraft, cockpit text and fine lines can look softer than '
+            f'with {e(str(before.get("aa") or "your current choice"))}. If you prefer the sharper picture, keep '
+            'your current settings. You can also leave "Upscaling and anti-aliasing" unticked when you apply the '
+            'changes, but the higher detail settings then cost frame rate that the numbers above do not show.</p>')
+
+
 def cap_note(rep: dict) -> str:
     """When the player's own settings ran at the test's frame limit in most scenes, say what that
     means for the rest of the report (#66): the per-setting costs could not be timed (a setting
@@ -307,6 +336,8 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
                  'more cautious than needed. For the most accurate result, close them and run the test again.</p>')
     h.extend(n for n in (remeasured_note(rep), cap_note(rep), vsync_note(rep)) if n)
     h.extend(out_of_reach_note(rep, has))
+    if has and (note := sharpness_note(before, after)):
+        h.append(note)
 
     cols = [("Before" if has else "Your settings", before, br, ob)] + ([("Recommended", after, ar, oa)] if has else [])
     rows = [
@@ -316,7 +347,7 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
         ("Average frame rate", lambda c, r, o: _fps(r.get("avg_fps"))),
         ("Video memory at peak", lambda c, r, o: gb(r.get("vram_peak_mb"))),
         ("Image quality", lambda c, r, o: f'{c["quality_share"] * 100:.0f}% of maximum' if c.get("quality_share") is not None else ""),
-        ("Upscaling and anti-aliasing", lambda c, r, o: e(str(c.get("aa") or ""))),
+        ("Upscaling and anti-aliasing", lambda c, r, o: e(str(c.get("aa") or "")) + render_text(c)),
     ]
     h.append('<h3>Measured in DCS</h3><div class="scroll"><table><tr><th></th>'
              + "".join(f"<th>{name}</th>" for name, *_ in cols) + "</tr>")

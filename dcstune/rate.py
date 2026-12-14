@@ -283,8 +283,21 @@ def rate_settings(info: dict, options: dict, machine: dict, measured: dict | Non
     return {"score": round(score), "grade": grade(score), "basis": basis, "target_fps": target,
             "fps": round(fps, 1), "quality_share": round(share, 3),
             "vram_mb": round(vram_used) if vram_used else None,
-            "aa": rung["name"], "vr": bool(st), "findings": [{"severity": s, "text": t} | ({"untouched": True} if t in untouched else {})
+            "aa": rung["name"], "render": _render(rung, options, st), "vr": bool(st), "findings": [{"severity": s, "text": t} | ({"untouched": True} if t in untouched else {})
                                          for s, t in findings]}
+
+
+def _render(rung: dict, options: dict, st) -> dict | None:
+    """What the upscaler really draws before it enlarges the picture (#65): the share of the output size
+    per axis and, on a monitor, the size in pixels. None when the picture is drawn at full size or more."""
+    scale = rung.get("render_scale") or 1.0
+    if scale >= 0.99:
+        return None
+    w, h = options.get("graphics.width"), options.get("graphics.height")
+    out = {"scale": round(scale, 3)}
+    if not st and isinstance(w, (int, float)) and isinstance(h, (int, float)) and w > 0 and h > 0:
+        out.update(w=int(round(w * scale)), h=int(round(h * scale)), out_w=int(w), out_h=int(h))
+    return out
 
 
 def _rules(info, o, machine, gpu, ratio, st=None):
