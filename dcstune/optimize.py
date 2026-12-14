@@ -414,7 +414,7 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
                 log(f"  Confirmed: your settings measure {again['avg_fps']:.0f} FPS, where the first run showed "
                     f"{before['avg_fps']:.0f}. The first run is set aside and the test continues from this one.")
                 raise _FirstRunOff(before, again, copy.deepcopy(mdl.measured), disturbed, costs_done)
-            log("  The full repeat matches the first run, so it stands.")
+            log("  The full repeat did not confirm that, so the first run stands.")
     cur_quality = mdl.quality(current, cur_rung)
     # When the player's settings already hold the goal, only replace them with something
     # that is clearly better looking AND holds the goal outright (no noise allowance):
