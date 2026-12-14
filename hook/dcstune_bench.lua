@@ -92,7 +92,7 @@ local cfg = {
 }
 
 local COCKPIT_VIEW_CMD = 7      -- iCommandViewCockpit, the F1 key
-local SINGLE = false            -- a cockpit scene: single player instead of a local hosted session
+local SINGLE = D.single == true  -- single player instead of a local hosted session: a cockpit scene, or asked for
 for _, sc in ipairs(D.scenes) do
   if type(sc) == "table" and sc.cockpit == true then SINGLE = true end
 end
@@ -285,6 +285,8 @@ local function applyOptions(set)
   return table.concat(names, " ")
 end
 
+local startSingle        -- defined below; tryHost falls back to it when DCS will not host
+
 local function tryHost()
   state.host_tries, state.host_next = state.host_tries + 1, nil
   if type(net.start_server) ~= "function" then state.hosted = true; finish(false, "net.start_server missing"); return end
@@ -319,6 +321,14 @@ local function tryHost()
   if not ok then state.hosted = true; finish(false, "start_server failed"); return end
   if type(ret) == "number" and ret < 0 then          -- refused; DCS's own log says why
     if state.host_tries >= HOST_TRIES then
+      -- Hosting needs the DCS online sign-in; single player does not (#63). The outside scenes are
+      -- filmed the same way in both, so fall back instead of giving up.
+      if type(DCS.startMission) == "function" then
+        L("DCS refused to host " .. state.host_tries .. " times; starting the test mission in single player instead")
+        SINGLE = true
+        startSingle()
+        return
+      end
       state.hosted = true
       finish(false, "DCS refused to host the test mission " .. state.host_tries ..
                     " times (not logged in to DCS multiplayer?)")
@@ -338,7 +348,7 @@ end
 -- host stays on the coalition screen), so a test with a cockpit scene starts the same bundled
 -- mission in single player, where the aircraft marked as the player's is entered without a click.
 -- Nothing is hosted and no port is opened in this mode.
-local function startSingle()
+startSingle = function()
   state.host_tries = state.host_tries + 1
   if type(DCS.startMission) ~= "function" then state.hosted = true; finish(false, "DCS.startMission missing"); return end
   state.hosting = true                -- our own mission may start inside this call

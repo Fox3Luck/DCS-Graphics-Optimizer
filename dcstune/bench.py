@@ -1187,6 +1187,9 @@ class Bench:
                 "key": self.key, "not_after": int(time.time()) + DIRECTIVE_VALID_SEC,
                 "password": secrets.token_hex(16), "port": free_port(),
                 "mission": str(self.mission_dst), "scenes": self.scene_list(),
+                # Trial switch: run the whole test in single player, as the hook does by itself when DCS
+                # refuses to host (#63).
+                "single": os.environ.get("DCSGO_SINGLE") == "1",
                 "scene_sec": SHORT_SCENE_SEC if short else self.scene_sec,
                 "scene_lead_sec": SHORT_LEAD_SEC if short else 4, "settle_sec": self.settle_sec,
                 "total_timeout": timeout - 30,
