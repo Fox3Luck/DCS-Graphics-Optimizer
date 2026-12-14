@@ -110,3 +110,24 @@ def test_headset_calibration_is_never_marked_cockpit(monkeypatch):
     assert rate._fingerprint(info, {}).get("cockpit") is True
     monkeypatch.setattr(rate.V, "state", lambda i, o: {"headset": "h", "render_quality": 1.0})
     assert "cockpit" not in rate._fingerprint(info, {})
+
+
+def test_cockpit_option_is_not_offered_when_the_test_runs_in_the_headset(tmp_path, monkeypatch):
+    from dcstune import ui
+    e = ui.Engine.__new__(ui.Engine)
+    (tmp_path / "Config").mkdir()
+    e.profile = {"name": "DCS", "path": str(tmp_path), "options": str(tmp_path / "Config" / "options.lua")}
+    e.info = {"bench_scene": None, "bench_cockpit": True}
+    monkeypatch.setattr(ui.Engine, "_install_root", lambda self: None)
+    monkeypatch.setattr(ui.Engine, "_flat", lambda self: {})
+    monkeypatch.setattr(ui.scenes if hasattr(ui, "scenes") else scenes, "installed",
+                        lambda root, path: {"maps": [{"key": "caucasus"}], "aircraft": []})
+    monkeypatch.setattr("dcstune.vr.state", lambda info, flat: None)
+    card = e._scene_card()
+    assert card["cockpit_ok"] is True and card["cockpit"] is True          # on the monitor
+    monkeypatch.setattr("dcstune.vr.state", lambda info, flat: {"headset": "h"})
+    monkeypatch.setattr(ui.Engine, "_vr_bench", lambda self: True)
+    card = e._scene_card()
+    assert card["cockpit_ok"] is False and card["cockpit"] is False        # in the headset: not offered
+    monkeypatch.setattr(ui.Engine, "_vr_bench", lambda self: False)        # VR profile, but tested on the monitor
+    assert e._scene_card()["cockpit_ok"] is True

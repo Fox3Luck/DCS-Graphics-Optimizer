@@ -326,8 +326,12 @@ class Engine:
         if not any(m["key"] == pick[0] for m in have["maps"]):      # the map was removed or switched off since
             pick = scenes.DEFAULT
         combos = {k: m["aircraft"] for k, m in scenes.index()["maps"].items()}
+        from . import vr as V
+        # A test in the headset leaves the cockpit scene out, so the option is not offered there (#71).
+        in_headset = bool(V.state(self.info, self._flat())) and self._vr_bench()
         return {"busy": self.info.get("bench_busy") is True and scenes.busy_ok(pick), "busy_ok": scenes.busy_ok(pick),
-                "cockpit": self._cockpit_on(pick), "cockpit_ok": scenes.cockpit_ok(pick, self.profile["path"]),
+                "cockpit": self._cockpit_on(pick, in_headset),
+                "cockpit_ok": not in_headset and scenes.cockpit_ok(pick, self.profile["path"]),
                 "map": pick[0], "aircraft": pick[1], "label": scenes.label(pick),
                 "default": pick == scenes.DEFAULT, "maps": have["maps"], "aircraft_list": have["aircraft"],
                 "combos": combos}
