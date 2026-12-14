@@ -170,7 +170,7 @@ def test_end_of_test_recheck_catches_a_slow_first_run_on_a_pc_that_needs_lighter
     out = _run(slow_pc, cur, goal, log=lines.append)
     assert out.get("remeasured"), lines
     assert abs(out["before"]["avg_fps"] - true["avg_fps"]) < 0.01
-    assert any("once more (short run)" in l for l in lines)
+    assert any("Checking your current settings once more" in l for l in lines)
     clean = _run(clean_pc, cur, goal)
     assert (out["recommended"] or {}).get("changes") == (clean["recommended"] or {}).get("changes")
     assert out["keep_current"] == clean["keep_current"]
@@ -192,10 +192,20 @@ def test_no_end_of_test_recheck_after_a_repeat_already_stood_or_at_the_limit():
     fast = []
     _ = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", _goal_between(cur, 78, 100, 0.65), 16376,
                      pc.measure, log=QUIET, measure_fast=lambda c: (fast.append(c), pc.measure(c))[1])
-    assert fast in ([], [None])                        # at most the one short check
+    assert pc.calls.count(None) == 2 and fast == []    # the repeat already stood: no short check on top
     capped = FakePC(cur, 400, 400)
     fast2 = []
     _ = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 60, 16376,
                      lambda c: dict(capped.measure(c), avg_fps=120.0, p1_low_fps=110.0), log=QUIET, fps_cap=120.0,
                      measure_fast=lambda c: (fast2.append(c), capped.measure(c))[1])
     assert fast2 == []                                 # at the test's limit the first run says "at least"
+
+
+def test_in_a_headset_the_end_check_is_a_full_run_and_is_its_own_repeat():
+    cur = _maxed()
+    _, slow_pc = _weak(cur)
+    fast = []
+    out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 90, 16376, slow_pc.measure, log=QUIET,
+                       measure_fast=lambda c: (fast.append(c), slow_pc.measure(c))[1], vr_hz=90.0, steps=[90, 45])
+    assert fast == []                                  # the short run is not used in a headset
+    assert out.get("remeasured") and slow_pc.calls.count(None) == 2      # first run + one full check, no third

@@ -398,18 +398,23 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
         # player's settings settles it. A short run is not an exact match for a full one, so it only
         # decides whether a full repeat is worth its time.
         checks_left -= 1
-        log("Checking your current settings once more (short run)...")
-        quick = (measure_fast or measure)(None)
+        # In a headset the full run is used: only it retries a result the headset held back, and its
+        # numbers are the kind the first run's are. Then the check is its own repeat.
+        full_check = bool(vr_hz) or measure_fast is None
+        log("Checking your current settings once more" + ("..." if full_check else " (short run)..."))
+        quick = measure(None) if full_check else measure_fast(None)
         if not quick.get("held_back") and quick["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
-            log(f"  They now run at {quick['avg_fps']:.0f} FPS where the first run measured "
-                f"{before['avg_fps']:.0f}. Something else may have slowed the PC during the first run. "
-                "Measuring your current settings again...")
-            again = measure(None)
+            if full_check:
+                again = quick
+            else:
+                log("  The short run was clearly faster than the first run. Something else may have slowed the "
+                    "PC then. Measuring your current settings again in full to be sure...")
+                again = measure(None)
             if not again.get("held_back") and again["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
-                log(f"  Confirmed: your settings now measure {again['avg_fps']:.0f} FPS. The first run is set "
-                    "aside and the test continues from this one.")
+                log(f"  Confirmed: your settings measure {again['avg_fps']:.0f} FPS, where the first run showed "
+                    f"{before['avg_fps']:.0f}. The first run is set aside and the test continues from this one.")
                 raise _FirstRunOff(before, again, copy.deepcopy(mdl.measured), disturbed, costs_done)
-            log("  The repeat matches the first run, so it stands.")
+            log("  The full repeat matches the first run, so it stands.")
     cur_quality = mdl.quality(current, cur_rung)
     # When the player's settings already hold the goal, only replace them with something
     # that is clearly better looking AND holds the goal outright (no noise allowance):
