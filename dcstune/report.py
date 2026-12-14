@@ -228,6 +228,20 @@ def remeasured_note(rep: dict) -> str:
             'For the most accurate result, close other programs before a test.</p>')
 
 
+def stutter_section(rep: dict) -> list[str]:
+    """Stutter causes outside the graphics settings that the tool found but never changes (#64)."""
+    found = rep.get("stutter") or []
+    if not found:
+        return []
+    h = ['<h3>Stutter checks</h3><p class="sub">Things outside the graphics settings that can cause stutter. '
+         'The tool only looked; it changed none of them. Each one is yours to decide.</p><ul>']
+    for f in found:
+        h.append(f'<li><b>{e(str(f.get("title") or ""))}.</b> {e(str(f.get("text") or ""))} '
+                 f'<i>If you want to change it:</i> {e(str(f.get("fix") or ""))}</li>')
+    h.append("</ul>")
+    return h
+
+
 SOFT_SCALE = 0.62        # DLSS Balanced and below, FSR below about 60%: softness you can see
 
 
@@ -396,6 +410,8 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
             pre = "This tool does not change this, so it is still true: " if f.get("untouched") else ""
             h.append(f"<li>{e(pre + f['text'])}</li>")
         h.append("</ul>")
+
+    h.extend(stutter_section(rep))
 
     costs = rep.get("costs") or []
     if costs:

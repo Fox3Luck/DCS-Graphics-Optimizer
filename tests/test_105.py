@@ -36,3 +36,65 @@ def test_sharpness_note_only_when_the_picture_gets_visibly_smaller():
     assert report.sharpness_note(perf, perf) == ""          # the player already runs it
     assert report.sharpness_note(perf, bal) == ""           # sharper than before
     assert report.sharpness_note(dlaa, None) == "" and report.sharpness_note(dlaa, dlaa) == ""
+
+
+# --- read-only stutter checks (#64) ---
+from dcstune import stutter
+
+
+def _profile(tmp_path, autoexec=None, export=None, hooks=None):
+    (tmp_path / "Config").mkdir(); (tmp_path / "Scripts" / "Hooks").mkdir(parents=True)
+    if autoexec is not None:
+        (tmp_path / "Config" / "autoexec.cfg").write_text(autoexec)
+    if export is not None:
+        (tmp_path / "Scripts" / "Export.lua").write_text(export)
+    for name, body in (hooks or {}).items():
+        (tmp_path / "Scripts" / "Hooks" / name).write_text(body)
+    return tmp_path
+
+
+def test_hotplug_line_is_found_and_a_commented_one_is_not(tmp_path):
+    p = _profile(tmp_path, autoexec="-- no_device_hotplug = true\n")
+    assert stutter.hotplug(p)["key"] == "hotplug"
+    (p / "Config" / "autoexec.cfg").write_text("options = {}\nno_device_hotplug = true\n")
+    assert stutter.hotplug(p) is None
+
+
+def test_export_lua_repeated_lines(tmp_path):
+    line = 'dofile(lfs.writedir()..[[Scripts\\Addon\\Export.lua]])\n'
+    p = _profile(tmp_path, export=line + "-- " + line + line.replace("Addon", "Other"))
+    assert stutter.export_twice(p) is None
+    (p / "Scripts" / "Export.lua").write_text(line + line.replace("dofile(", "dofile( ") + line)
+    assert "1 line" in stutter.export_twice(p)["text"]
+
+
+def test_world_objects_names_the_file_and_skips_the_tools_own_hook(tmp_path):
+    p = _profile(tmp_path, hooks={"radar.lua": "local o = LoGetWorldObjects()", "ok.lua": "-- LoGetWorldObjects()",
+                                  stutter.OWN_HOOK: "LoGetWorldObjects()"})
+    f = stutter.world_objects(p)
+    assert "radar.lua" in f["text"] and "ok.lua" not in f["text"] and stutter.OWN_HOOK not in f["text"]
+
+
+def test_page_file_only_on_pcs_with_little_memory_and_a_growing_file():
+    assert stutter.page_file(64, [r"?:\pagefile.sys"]) is None
+    assert stutter.page_file(32, [r"c:\pagefile.sys 16384 16384"]) is None
+    assert stutter.page_file(32, [r"?:\pagefile.sys"])["key"] == "page_file"
+    assert stutter.page_file(16, [r"c:\pagefile.sys 0 0"])
+    assert stutter.page_file(16, [r"c:\pagefile.sys 4096 16384"])
+    assert stutter.page_file(16, []) is None            # could not be read: say nothing
+
+
+def test_frame_limit_that_does_not_fit_the_screen():
+    o = lambda cap, sync=False: {"graphics.maxFPS": cap, "graphics.sync": sync}
+    assert stutter.frame_limit(o(60), 144, False)["key"] == "frame_limit"
+    assert stutter.frame_limit(o(72), 144, False) is None
+    assert stutter.frame_limit(o(180), 144, False) is None       # above the refresh rate: no limit in practice
+    assert stutter.frame_limit(o(60, True), 144, False) is None  # V-Sync has its own note
+    assert stutter.frame_limit(o(60), 144, True) is None and stutter.frame_limit(o(60), None, False) is None
+
+
+def test_checks_never_raise_and_show_in_the_report(tmp_path):
+    found = stutter.checks(tmp_path / "missing", {"gpu": {"refresh": 144}, "ram_gb": 64}, {"graphics.maxFPS": 60})
+    assert [f["key"] for f in found] == ["frame_limit", "hotplug"]
+    html = "".join(report.stutter_section({"stutter": found}))
+    assert "Stutter checks" in html and "changed none of them" in html and report.stutter_section({}) == []

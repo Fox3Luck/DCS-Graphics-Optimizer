@@ -377,6 +377,7 @@ class Engine:
             mdl.measured = {k: {int(i): ms for i, ms in v.items()} for k, v in cal.get("measured", {}).items()}
         exe = sysinfo.dcs_exe(sysinfo.pick_install(self.info))
         from . import scenes
+        from . import stutter
         scene = scenes.valid(self.info.get("bench_scene"))
         if scene and not any(m["key"] == scene[0] for m in scenes.installed(self._install_root(), self.profile["path"])["maps"]):
             log("The map you picked for the test is not installed or is switched off in DCS's module manager; "
@@ -442,6 +443,8 @@ class Engine:
                   "keep_current": out["keep_current"], "runs": launches,
                   "traded": out.get("traded"), "out_of_reach": out.get("out_of_reach"),     # goal out of reach (#70)
                   "remeasured": out.get("remeasured"),     # the first run was slow and was done again (#75)
+                  # Read-only checks for stutter causes outside the graphics settings (#64).
+                  "stutter": stutter.checks(self.profile["path"], self.info, flat, bool(st)),
                   # The player's own V-Sync is on (monitor flying only); the runs were measured without it (#74).
                   "vsync": {"refresh": gpu.get("refresh")} if vsync else None,
                   "disturbed": out["disturbed"],
