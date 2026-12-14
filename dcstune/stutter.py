@@ -26,7 +26,17 @@ def _text(p: Path) -> str | None:
 
 def _code(text: str) -> list[str]:
     """Lines with Lua comments and blank lines taken out."""
-    text = re.sub(r"--\[\[.*?\]\]", "", text, flags=re.S)
+    out, i = [], 0
+    while True:                       # one pass: block comments out, without a backtracking pattern
+        a = text.find("--[[", i)
+        if a < 0:
+            out.append(text[i:]); break
+        out.append(text[i:a])
+        b = text.find("]]", a + 4)
+        if b < 0:
+            break                     # an unclosed block comment hides the rest of the file
+        i = b + 2
+    text = "".join(out)
     return [s for s in (re.sub(r"--.*$", "", line).strip() for line in text.splitlines()) if s]
 
 
@@ -66,15 +76,19 @@ def export_twice(profile: Path) -> dict | None:
 def world_objects(profile: Path) -> dict | None:
     files = [profile / "Scripts" / "Export.lua"]
     try:
-        files += sorted(p for p in (profile / "Scripts" / "Hooks").glob("*.lua") if p.name.lower() != OWN_HOOK)
+        for p in (profile / "Scripts" / "Hooks").iterdir():
+            if len(files) >= 60:
+                break
+            if p.suffix.lower() == ".lua" and p.name.lower() != OWN_HOOK:
+                files.append(p)
     except OSError:
         pass
-    hit = [p.name for p in files[:60] if "LoGetWorldObjects" in "\n".join(_code(_text(p) or ""))]
+    hit = sorted(p.name for p in files if re.search(r"\bLoGetWorldObjects\s*\(", "\n".join(_code(_text(p) or ""))))
     if not hit:
         return None
     names = ", ".join(hit[:4]) + (" and others" if len(hit) > 4 else "")
     return {"key": "world_objects", "title": "An add-on reads every object in the mission",
-            "text": f"{names} in your Scripts folder asks DCS for the full list of objects in the mission "
+            "text": f"{names} in your Scripts folder ask{'s' if len(hit) == 1 else ''} DCS for the full list of objects in the mission "
                     "(LoGetWorldObjects). That call is slow in busy missions, and an add-on that makes it very often "
                     "can cause stutter. The tool cannot tell how often it runs.",
             "fix": "If you see stutter in busy missions, try a flight with that add-on switched off to compare."}
@@ -128,12 +142,16 @@ def frame_limit(options: dict, refresh, in_headset: bool) -> dict | None:
 
 def checks(profile_dir, info: dict, options: dict, in_headset: bool = False) -> list[dict]:
     """All findings for this PC and DCS profile. A check that fails for any reason is left out."""
-    profile = Path(profile_dir)
-    refresh = (info.get("gpu") or {}).get("refresh")
     out = []
+    try:
+        profile = Path(profile_dir)
+        refresh = ((info or {}).get("gpu") or {}).get("refresh")
+        ram = (info or {}).get("ram_gb")
+    except Exception:
+        return out
     for fn in (lambda: frame_limit(options, refresh, in_headset), lambda: hotplug(profile),
                lambda: export_twice(profile), lambda: world_objects(profile),
-               lambda: page_file(info.get("ram_gb"))):
+               lambda: page_file(ram)):
         try:
             found = fn()
         except Exception:

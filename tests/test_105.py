@@ -98,3 +98,12 @@ def test_checks_never_raise_and_show_in_the_report(tmp_path):
     assert [f["key"] for f in found] == ["frame_limit", "hotplug"]
     html = "".join(report.stutter_section({"stutter": found}))
     assert "Stutter checks" in html and "changed none of them" in html and report.stutter_section({}) == []
+
+
+def test_checks_survive_bad_input_and_odd_file_names(tmp_path):
+    assert stutter.checks(None, None, {}) == []
+    p = _profile(tmp_path, hooks={"a<b>.lua": "LoGetWorldObjects ()", "n.lua": "x = LoGetWorldObjectsCount"})
+    f = stutter.world_objects(p)
+    assert "a<b>.lua" in f["text"] and "n.lua" not in f["text"] and " asks " in f["text"]
+    assert "a&lt;b&gt;.lua" in "".join(report.stutter_section({"stutter": [f]}))
+    assert stutter._code("a --[[ x\ny ]] b\n--[[ never closed\nc") == ["a  b"]

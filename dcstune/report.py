@@ -251,8 +251,9 @@ def render_text(card: dict) -> str:
     if not r:
         return ""
     if r.get("w"):
-        return f'<br><span class="sub">drawn at {r["w"]} x {r["h"]}, shown at {r["out_w"]} x {r["out_h"]}</span>'
-    return f'<br><span class="sub">drawn at {r["scale"] * 100:.0f}% of the picture size, then enlarged</span>'
+        return (f'<br><span class="sub">drawn at {int(r["w"])} x {int(r["h"])}, '
+                f'shown at {int(r["out_w"])} x {int(r["out_h"])}</span>')
+    return f'<br><span class="sub">drawn at {float(r["scale"]) * 100:.0f}% of the picture size, then enlarged</span>'
 
 
 def sharpness_note(before: dict, after: dict | None) -> str:
@@ -268,7 +269,7 @@ def sharpness_note(before: dict, after: dict | None) -> str:
             'is spent on higher detail settings. Distant aircraft, cockpit text and fine lines can look softer than '
             f'with {e(str(before.get("aa") or "your current choice"))}. If you prefer the sharper picture, keep '
             'your current settings. You can also leave "Upscaling and anti-aliasing" unticked when you apply the '
-            'changes, but the higher detail settings then cost frame rate that the numbers above do not show.</p>')
+            'changes, but the higher detail settings then cost frame rate that the frame rates in this report do not show.</p>')
 
 
 def cap_note(rep: dict) -> str:
