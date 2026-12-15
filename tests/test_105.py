@@ -107,3 +107,15 @@ def test_checks_survive_bad_input_and_odd_file_names(tmp_path):
     assert "a<b>.lua" in f["text"] and "n.lua" not in f["text"] and " asks " in f["text"]
     assert "a&lt;b&gt;.lua" in "".join(report.stutter_section({"stutter": [f]}))
     assert stutter._code("a --[[ x\ny ]] b\n--[[ never closed\nc") == ["a  b"]
+
+
+def test_dcs_starts_from_bin_not_the_leftover_bin_mt_copy(tmp_path):
+    """#76: bin-mt is a copy of bin kept for old shortcuts and will be removed; start the DCS.exe the launcher starts."""
+    from dcstune import bench, sysinfo
+    for sub in ("bin", "bin-mt"):
+        (tmp_path / sub).mkdir()
+        (tmp_path / sub / "DCS.exe").write_bytes(b"x")
+    assert sysinfo.dcs_exe({"path": str(tmp_path)}) == tmp_path / "bin" / "DCS.exe"
+    (tmp_path / "bin" / "DCS.exe").unlink()                                       # an old install with bin-mt only
+    assert sysinfo.dcs_exe({"path": str(tmp_path)}) == tmp_path / "bin-mt" / "DCS.exe"
+    assert "bin folder" in bench.NEEDS_ADMIN and "bin-mt" not in bench.NEEDS_ADMIN

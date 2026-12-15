@@ -207,7 +207,7 @@ def _kill_pids(pids, exe=None) -> int:
 
 NEEDS_ADMIN = ("Windows only starts your DCS as administrator, and the optimizer was started normally, so it "
                "could not start DCS. Either close the optimizer, right-click it and choose \"Run as administrator\", "
-               "or switch that off for DCS: right-click DCS.exe (in the bin-mt folder of your DCS install), "
+               "or switch that off for DCS: right-click DCS.exe (in the bin folder of your DCS install), "
                "Properties, Compatibility, untick \"Run this program as an administrator\". Then test again. "
                "Nothing was changed.")
 

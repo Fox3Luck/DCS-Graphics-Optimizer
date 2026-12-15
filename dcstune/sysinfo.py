@@ -272,7 +272,7 @@ def optiscaler(install: dict | None) -> bool:
     if not install or not install.get("path"):
         return False
     root = Path(install["path"])
-    for sub in ("bin-mt", "bin"):
+    for sub in ("bin", "bin-mt"):
         folder = root / sub
         if any((folder / n).exists() for n in ("OptiScaler.ini", "OptiScaler.dll", "OptiScaler.asi")):
             return True
@@ -422,8 +422,11 @@ def pick_install(info: dict) -> dict:
 
 
 def dcs_exe(install: dict) -> Path:
+    """The DCS.exe the DCS launcher starts. Since DCS stopped shipping a single-threaded build, bin-mt is
+    only a leftover copy of bin that will be removed (#76), so bin comes first and bin-mt is a fallback
+    for old installs."""
     root = Path(install["path"])
-    for sub in ("bin-mt", "bin"):
+    for sub in ("bin", "bin-mt"):
         exe = root / sub / "DCS.exe"
         if exe.exists():
             return exe
