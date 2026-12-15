@@ -55,6 +55,24 @@ SHORT_SCENE_SEC, SHORT_LEAD_SEC = 10, 2   # cost-only runs: averages repeat with
 STUTTER_FACTOR = 2.5     # a frame this many times the median counts as a stutter
 
 
+
+def scene_detail(scenes: list) -> str:
+    """Each scene's average, card load and processor speed on one line (#75): when one run measures
+    far slower than the next, this shows whether the whole run was slow or one scene, and whether
+    the card or the processor was held back. Never raises."""
+    bits = []
+    for sc in scenes or []:
+        try:
+            b = f"{sc.get('name')} {float(sc['avg_fps']):.0f}"
+            if isinstance(sc.get("gpu_busy"), (int, float)):
+                b += f" card {sc['gpu_busy']:.0f}%"
+            if isinstance(sc.get("cpu_speed_pct"), (int, float)):
+                b += f" cpu {sc['cpu_speed_pct']:.0f}%"
+            bits.append(b)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return (" [" + "; ".join(bits) + "]") if bits else ""
+
 class BenchError(RuntimeError):
     fatal = False          # True: no point trying more runs in this test (the whole test stops)
 
@@ -934,7 +952,7 @@ class Bench:
         result["changes"] = changes
         s = summarize(result)
         self.log(f"  {tag}: avg {s['avg_fps']:.0f} FPS, 1% low {s['p1_low_fps']:.0f} FPS, "
-                 f"VRAM {result['vram_peak_mb']} MB, {seconds}s")
+                 f"VRAM {result['vram_peak_mb']} MB, {seconds}s" + scene_detail(result["scenes"]))
         s["raw"] = result
         return s
 

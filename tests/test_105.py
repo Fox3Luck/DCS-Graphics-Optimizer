@@ -119,3 +119,13 @@ def test_dcs_starts_from_bin_not_the_leftover_bin_mt_copy(tmp_path):
     (tmp_path / "bin" / "DCS.exe").unlink()                                       # an old install with bin-mt only
     assert sysinfo.dcs_exe({"path": str(tmp_path)}) == tmp_path / "bin-mt" / "DCS.exe"
     assert "bin folder" in bench.NEEDS_ADMIN and "bin-mt" not in bench.NEEDS_ADMIN
+
+
+def test_run_line_shows_each_scene_for_slow_first_runs():
+    # #75: the log line of every run names each scene's average, card load and processor speed
+    from dcstune.bench import scene_detail
+    line = scene_detail([{"name": "city", "avg_fps": 71.4, "gpu_busy": 60, "cpu_speed_pct": 55.2},
+                         {"name": "clouds", "avg_fps": 89.0},
+                         {"name": "bad", "avg_fps": None}, "junk"])
+    assert line == " [city 71 card 60% cpu 55%; clouds 89]"
+    assert scene_detail([]) == "" and scene_detail(None) == ""
