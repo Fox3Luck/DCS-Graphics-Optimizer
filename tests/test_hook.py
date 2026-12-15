@@ -33,7 +33,11 @@ net = {
     W.asked(state)
     if W.dead_states[state] then return nil end          -- an export state broken by add-ons (#3)
     local name = code:match('UnitName == "([^"]+)"') or code:match('getByName%("([^"]+)"%)')
-    if not W.world_up or not name or (W.missing and name == W.missing) then return '' end
+    if name and code:find(':destroy%(%)') then                 -- the cockpit copy taken out after its scene
+      if not W.world_up or W.gone[name] then return 'gone' end
+      W.destroy(state, name); W.gone[name] = true; return 'removed'
+    end
+    if not W.world_up or not name or (W.missing and name == W.missing) or W.gone[name] then return '' end
     return string.format('%.2f %.2f %.2f %.4f', 1000 + wall * 120, 300, 5000, 0.5)
   end,
 }
@@ -50,6 +54,9 @@ Export = { LoGetWorldObjects = function()
               return t
             end,
            LoSetCommand = function(c) W.cmd(c) end,
+           LoGetSelfData = function()
+             if W.world_up and W.in_seat and not W.gone["TUNE-COCKPIT-1"] then return { LatLongAlt = {} } end
+             return nil end,
            LoSetCameraPosition = function(p) W.cam(p.p.x, p.p.y, p.p.z, p.x.x, p.x.y, p.x.z) end }
 local cb
 local live = {}
@@ -68,6 +75,7 @@ DCS = { getRealTime = function() return wall end, setPause = function() end,
           return W.loaded end,
         stopMission = function() W.stopreq() end,
         makeScreenShot = function(n) W.shot(n) end,
+        startMission = function(m) W.started(false, nil, m); W.single = W.single + 1; W.loaded = m; return true end,
         exitProcess = function() W.exited() end,
         setUserCallbacks = function(t) cb = t end }
 return function(src) local f = assert(load(src, "hook")); f(); return cb end,
@@ -86,6 +94,10 @@ class World:
         self.dead_states, self.states_asked = {}, []
         self.loaded = self.foreign_mission = self.base_opt = None
         self.mission_name_unknown = False
+        self.in_seat, self.single, self.destroyed = True, 0, []
+
+    def destroy(self, state, name):
+        self.destroyed.append((state, name, len(self.log)))
 
     def asked(self, state):
         if not self.states_asked or self.states_asked[-1] != state:
@@ -110,7 +122,7 @@ KEY = "0123456789abcdef0123456789abcdef"
 
 def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=400, hook_key=KEY, dead=(),
          wrap_dostring=None, no_direct=True, host_delay=0, host_refusals=0, freeze_after_start=0,
-         foreign_mission=None, mission_name_unknown=False, base_opt=None, no_editor=False):
+         foreign_mission=None, mission_name_unknown=False, base_opt=None, no_editor=False, no_single=False):
     (tmp_path / "Config").mkdir()
     # the hook builds Windows paths; map them onto the temp dir
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
@@ -118,6 +130,7 @@ def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=40
     w.foreign_mission, w.mission_name_unknown, w.base_opt = foreign_mission, mission_name_unknown, base_opt
     w.no_editor = no_editor
     w.dead_states = lua.table_from({st: True for st in dead})
+    w.gone = lua.table()                     # units taken out of the world, written by the Lua side
     w.json2lua = lambda s: lua.eval("function(j) return j end")(_to_lua(lua, json.loads(s)))
     files = {}
     real = {w.dir + "Config\\dcstune_directive.json": tmp_path / "Config" / "dcstune_directive.json",
@@ -133,6 +146,8 @@ def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=40
     w.host_delay = host_delay
     w.host_refusals, w.hosts = host_refusals, 0
     load, tick = lua.execute(HARNESS, w)
+    if no_single:                            # a DCS without DCS.startMission
+        lua.execute("DCS.startMission = nil")
     # another add-on replaces net.dostring_in with a wrapper that returns nothing (#3)
     wrap = "net.dostring_in = function(...) end"
     if wrap_dostring == "before":
@@ -282,7 +297,7 @@ def test_hosting_refused_until_signed_in_is_retried(tmp_path, monkeypatch):
 
 
 def test_hosting_refused_for_good_stops_with_a_reason(tmp_path, monkeypatch):
-    w, raw, _ = _run(tmp_path, monkeypatch, DIRECTIVE, host_refusals=999)
+    w, raw, _ = _run(tmp_path, monkeypatch, DIRECTIVE, host_refusals=999, no_single=True)
     assert w.exit and raw["ok"] is False and "refused to host" in raw["reason"]
     assert w.hosts == 20
 
@@ -433,3 +448,47 @@ def test_unusual_trial_settings_never_reach_dcs(tmp_path, monkeypatch):
     assert raw["ok"] is True
     assert [o[1] for o in w.opts if o[2] != 4] == ["shadows"] or all(o[1] == "shadows" for o in w.opts)
     assert any("ignored an unusual trial setting" in m for m in w.log)
+
+
+# ---- 1.0.5: cockpit leftovers and the single-player fallback (#63), 2026-12-15
+COCKPIT = {"name": "cockpit", "unit": "TUNE-COCKPIT-1", "cockpit": True}
+
+
+def test_cockpit_copy_leaves_the_world_before_the_outside_scenes(tmp_path, monkeypatch):
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES))
+    assert w.exit and raw["ok"] is True, raw
+    assert w.single == 1 and w.hosts == 0                  # a cockpit test never hosts
+    assert [s["name"] for s in raw["scenes"]] == ["cockpit", "city", "airfield", "clouds"]
+    assert [(st, n) for st, n, _ in w.destroyed] == [("server", "TUNE-COCKPIT-1")]
+    at = w.destroyed[0][2]
+    before, after = "\n".join(w.log[:at]), "\n".join(w.log[at:])
+    assert "scene 1 done" in before and "scene 2 'city' start" in after   # between the two scenes
+    assert any("cockpit aircraft after its scene (server): true removed" in l for l in w.log)
+    assert all(len(s["frame_ms"]) > 400 for s in raw["scenes"])
+
+
+def test_cockpit_copy_removal_falls_back_to_the_mission_state(tmp_path, monkeypatch):
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), dead=("server",))
+    assert raw["ok"] is True, raw
+    assert [(st, n) for st, n, _ in w.destroyed] == [("mission", "TUNE-COCKPIT-1")]
+
+
+def test_test_without_cockpit_removes_nothing(tmp_path, monkeypatch):
+    w, raw, _ = _run(tmp_path, monkeypatch, DIRECTIVE)
+    assert raw["ok"] is True and w.destroyed == [] and w.single == 0
+
+
+def test_not_in_the_seat_fails_plainly(tmp_path, monkeypatch):
+    def run():
+        return _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), max_seconds=120)
+    orig = World.__init__
+    monkeypatch.setattr(World, "__init__", lambda self, *a, **k: (orig(self, *a, **k), setattr(self, "in_seat", False))[0])
+    w, raw, _ = run()
+    assert raw["ok"] is False and "cockpit" in raw["reason"] and w.destroyed == []
+
+
+def test_host_refused_falls_back_to_single_player(tmp_path, monkeypatch):
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, total_timeout=600), host_refusals=10 ** 6, max_seconds=600)
+    assert raw["ok"] is True, raw
+    assert w.hosts >= 20 and w.single == 1
+    assert [s["name"] for s in raw["scenes"]] == ["city", "airfield", "clouds"]

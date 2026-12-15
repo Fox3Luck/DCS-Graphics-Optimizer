@@ -508,6 +508,25 @@ local function inCockpit()
   return ok and type(d) == "table" and type(d.LatLongAlt) == "table"
 end
 
+-- After the cockpit scene the player's copy would keep flying the route ahead of the computer's
+-- aircraft, so the outside scenes would draw and simulate one aircraft more than in a test without
+-- the cockpit scene. Take it out of the world; the free camera of the next scene does not need it.
+local COCKPIT_REMOVE_CODE = [[
+  if not (Unit and Unit.getByName) then return 'ERR no Unit' end
+  local u = Unit.getByName(%q)
+  if not u then return 'gone' end
+  u:destroy()
+  return 'removed'
+]]
+local function removeCockpitAircraft()
+  for _, src in ipairs({ "server", "mission" }) do
+    local ok, s = dostring(src, string.format(COCKPIT_REMOVE_CODE, "TUNE-COCKPIT-1"))
+    L("cockpit aircraft after its scene (" .. src .. "): " .. tostring(ok) .. " " .. tostring(s))
+    if ok and (s == "removed" or s == "gone") then return true end
+  end
+  return false
+end
+
 local function startScene(i, t)
   state.scene_i, state.scene_t0, state.last = i, t, nil
   state.subj, state.vel = nil, { x = 0, y = 0, z = 0 }
@@ -539,6 +558,7 @@ local function endScene(t)
     r.shot = string.format("dcstune_%s_%s", tostring(trials[state.trial_i].tag or cfg.tag), r.name)
     pcall(function() DCS.makeScreenShot(r.shot) end)
   end
+  if D.scenes[i].cockpit then removeCockpitAircraft() end
   if i < #D.scenes then startScene(i + 1, t); return end
   local trial = trials[state.trial_i]
   state.done[#state.done + 1] = { tag = tostring(trial.tag or state.trial_i), applied = state.applied, scenes = state.results }
