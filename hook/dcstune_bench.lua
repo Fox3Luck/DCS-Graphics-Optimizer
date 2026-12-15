@@ -288,6 +288,8 @@ end
 local startSingle        -- defined below; tryHost falls back to it when DCS will not host
 
 local function tryHost()
+  -- once the test has moved to single player (#63), it never asks DCS to host again
+  if SINGLE then state.host_next = nil; startSingle(); return end
   state.host_tries, state.host_next = state.host_tries + 1, nil
   if type(net.start_server) ~= "function" then state.hosted = true; finish(false, "net.start_server missing"); return end
   local scfg
@@ -325,7 +327,8 @@ local function tryHost()
       -- filmed the same way in both, so fall back instead of giving up.
       if type(DCS.startMission) == "function" then
         L("DCS refused to host " .. state.host_tries .. " times; starting the test mission in single player instead")
-        SINGLE = true
+        SINGLE, D.single = true, true
+        state.host_next = nil
         startSingle()
         return
       end

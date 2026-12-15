@@ -488,7 +488,7 @@ def test_not_in_the_seat_fails_plainly(tmp_path, monkeypatch):
 def test_host_refused_falls_back_to_single_player(tmp_path, monkeypatch):
     w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, total_timeout=600), host_refusals=10 ** 6, max_seconds=600)
     assert raw["ok"] is True, raw
-    assert w.hosts >= 20 and w.single == 1
+    assert w.hosts == 20 and w.single == 1        # never asks to host again after the switch
     assert [s["name"] for s in raw["scenes"]] == ["city", "airfield", "clouds"]
 
 
