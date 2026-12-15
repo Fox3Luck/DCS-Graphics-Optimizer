@@ -93,7 +93,7 @@ def test_cockpit_choice_is_saved_refused_for_helicopters_and_shown_on_the_scorec
         bench_cockpit=__import__("dcstune.prefs", fromlist=["x"]).get_pref(self.profile, "bench_cockpit") is True))
     assert e._cockpit_on(None) is False
     assert "pilot's seat" in e.set_cockpit(True) and e._cockpit_on(None) is True
-    assert e._cockpit_on(None, in_headset=True) is False          # not in a headset test
+    assert e._cockpit_on(None) is True                            # 1.0.5 (#73): also in a headset test
     assert "off" in e.set_cockpit(False) and e._cockpit_on(None) is False
     heli = next((k for k, a in scenes.index()["aircraft"].items() if a.get("helicopter")), None)
     if heli:
@@ -104,15 +104,20 @@ def test_cockpit_choice_is_saved_refused_for_helicopters_and_shown_on_the_scorec
     assert report.SCENE_LABELS["cockpit"]
 
 
-def test_headset_calibration_is_never_marked_cockpit(monkeypatch):
+def test_headset_calibration_with_cockpit_is_its_own_set(monkeypatch):
+    # 1.0.5 (#73): the cockpit scene is flown in the headset too; headset numbers stay apart from
+    # monitor numbers through "vr", and cockpit numbers apart from outside-only numbers through "cockpit"
     from dcstune import rate
     info = {"gpu": {"name": "g"}, "cpu": "c", "bench_cockpit": True}
-    assert rate._fingerprint(info, {}).get("cockpit") is True
+    mon = rate._fingerprint(info, {})
+    assert mon.get("cockpit") is True and "vr" not in mon
     monkeypatch.setattr(rate.V, "state", lambda i, o: {"headset": "h", "render_quality": 1.0})
-    assert "cockpit" not in rate._fingerprint(info, {})
+    hs = rate._fingerprint(info, {})
+    assert hs.get("cockpit") is True and hs["vr"] == ["h", 1.0] and hs != mon
+    assert rate._fingerprint(dict(info, bench_cockpit=False), {}) != hs
 
 
-def test_cockpit_option_is_not_offered_when_the_test_runs_in_the_headset(tmp_path, monkeypatch):
+def test_cockpit_option_is_offered_in_the_headset_too(tmp_path, monkeypatch):
     from dcstune import ui
     e = ui.Engine.__new__(ui.Engine)
     (tmp_path / "Config").mkdir()
@@ -128,6 +133,6 @@ def test_cockpit_option_is_not_offered_when_the_test_runs_in_the_headset(tmp_pat
     monkeypatch.setattr("dcstune.vr.state", lambda info, flat: {"headset": "h"})
     monkeypatch.setattr(ui.Engine, "_vr_bench", lambda self: True)
     card = e._scene_card()
-    assert card["cockpit_ok"] is False and card["cockpit"] is False        # in the headset: not offered
+    assert card["cockpit_ok"] is True and card["cockpit"] is True          # in the headset (1.0.5, #73)
     monkeypatch.setattr(ui.Engine, "_vr_bench", lambda self: False)        # VR profile, but tested on the monitor
     assert e._scene_card()["cockpit_ok"] is True

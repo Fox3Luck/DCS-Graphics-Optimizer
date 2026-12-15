@@ -780,7 +780,7 @@ class Bench:
         if self.busy and not getattr(self, "_busy_time_added", False):
             self.timeout += 60                 # the fourth scene and its 160 units need about half a minute more
             self._busy_time_added = True
-        self.cockpit = self.cockpit and not self.vr and scenes.cockpit_ok(self.scene, self.profile_dir)
+        self.cockpit = self.cockpit and scenes.cockpit_ok(self.scene, self.profile_dir)      # monitor or headset (#73)
         if self.cockpit and not getattr(self, "_cockpit_time_added", False):
             self.timeout += 45                 # one more scene in every DCS start
             self._cockpit_time_added = True

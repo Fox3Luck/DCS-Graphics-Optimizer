@@ -160,12 +160,12 @@ class Engine:
                     "frame rate with more on screen, and the frame-rate goal to leave room for multiplayer.")
         return "The busy airfield scene is off. The test flies the three standard scenes."
 
-    def _cockpit_on(self, scene, in_headset: bool = False) -> bool:
-        """Does this test fly the scene from the pilot's seat (#71)? The player asked for it, the aircraft
-        can be entered and flies by itself, and the test runs on the monitor."""
+    def _cockpit_on(self, scene) -> bool:
+        """Does this test fly the scene from the pilot's seat (#71)? The player asked for it, and the
+        aircraft can be entered and flies by itself. On the monitor and in the headset alike (#73):
+        in the headset it is the view from the seat with head tracking, as the player flies."""
         from . import scenes
-        return (self.info.get("bench_cockpit") is True and not in_headset
-                and scenes.cockpit_ok(scene, self.profile["path"]))
+        return self.info.get("bench_cockpit") is True and scenes.cockpit_ok(scene, self.profile["path"])
 
     def set_cockpit(self, on) -> str:
         """Add the scene from the pilot's seat to the test, or take it out (#71)."""
@@ -326,12 +326,9 @@ class Engine:
         if not any(m["key"] == pick[0] for m in have["maps"]):      # the map was removed or switched off since
             pick = scenes.DEFAULT
         combos = {k: m["aircraft"] for k, m in scenes.index()["maps"].items()}
-        from . import vr as V
-        # A test in the headset leaves the cockpit scene out, so the option is not offered there (#71).
-        in_headset = bool(V.state(self.info, self._flat())) and self._vr_bench()
         return {"busy": self.info.get("bench_busy") is True and scenes.busy_ok(pick), "busy_ok": scenes.busy_ok(pick),
-                "cockpit": self._cockpit_on(pick, in_headset),
-                "cockpit_ok": not in_headset and scenes.cockpit_ok(pick, self.profile["path"]),
+                "cockpit": self._cockpit_on(pick),
+                "cockpit_ok": scenes.cockpit_ok(pick, self.profile["path"]),
                 "map": pick[0], "aircraft": pick[1], "label": scenes.label(pick),
                 "default": pick == scenes.DEFAULT, "maps": have["maps"], "aircraft_list": have["aircraft"],
                 "combos": combos}
@@ -388,13 +385,13 @@ class Engine:
         busy = self.info.get("bench_busy") is True and scenes.busy_ok(scene)
         if busy:
             log("With the busy airfield scene (your own choice).")
-        cockpit = self._cockpit_on(scene, in_headset=bool(st))
+        cockpit = self._cockpit_on(scene)
         if cockpit:
             log("With the scene from the pilot's seat (your own choice). DCS starts a single-player flight for it; "
                 "the aircraft flies by itself.")
         elif self.info.get("bench_cockpit") is True:
-            log("The scene from the pilot's seat is left out: it needs a test on the monitor with an aircraft "
-                "that flies by itself and is not switched off in DCS's module manager.")
+            log("The scene from the pilot's seat is left out: it needs an aircraft that flies by itself and is "
+                "not switched off in DCS's module manager.")
         from .bench import fps_cap
         cap = fps_cap(own_goal or goal)
         log(f"The test runs with the frame rate limited to {cap} FPS (twice your goal), so the graphics card is "
