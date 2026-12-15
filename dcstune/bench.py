@@ -4,6 +4,7 @@
 collect frame times and GPU memory, and always put the player's files back."""
 from __future__ import annotations
 
+import math
 import atexit
 import json
 import os
@@ -56,17 +57,20 @@ STUTTER_FACTOR = 2.5     # a frame this many times the median counts as a stutte
 
 
 
+LOAD_GLITCH_PCT = 1000.0     # a card load sample above this is a counter glitch, not a reading
+
+
 def sane_load(util):
     """A graphics card load sample as a percentage, or None when it cannot be one. Windows' per-process
     engine counter now and then returns one absurd value (seen in the 1.0.5 test: 16676396177372%),
     and one such sample ruined a scene's average card load in the log and the report. Summing a
-    process's engines can go a little over 100, so up to 200 is capped at 100; anything else is dropped."""
-    import math
+    process's engines can go over 100 on a busy card, so up to 1000 is capped at 100 (fully busy);
+    negative, non-finite and astronomical values are dropped."""
     try:
         u = float(util)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(u) or u < 0 or u > 200:
+    if not math.isfinite(u) or u < 0 or u > LOAD_GLITCH_PCT:
         return None
     return min(u, 100.0)
 

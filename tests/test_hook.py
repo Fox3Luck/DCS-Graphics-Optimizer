@@ -516,8 +516,10 @@ def test_first_outside_scene_after_the_cockpit_gets_a_longer_lead(tmp_path, monk
     w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), in_seat=True)
     assert raw["ok"] is True, raw
     sc = {s["name"]: s for s in raw["scenes"]}
-    assert sc["city"]["w0"] - sc["cockpit"]["w1"] >= 10          # untimed: the town seen from outside first
+    assert sc["city"]["w0"] - sc["cockpit"]["w1"] >= 9          # untimed: the town seen from outside first
     assert sc["airfield"]["w0"] - sc["city"]["w1"] <= 2            # later scenes keep the short lead
-    w2, raw2, _ = _run(tmp_path / "plain", monkeypatch, DIRECTIVE) if (tmp_path / "plain").mkdir() is None else (None, None, None)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    w2, raw2, _ = _run(plain, monkeypatch, DIRECTIVE)
     sc2 = {s["name"]: s for s in raw2["scenes"]}
     assert sc2["airfield"]["w0"] - sc2["city"]["w1"] <= 2

@@ -136,5 +136,6 @@ def test_impossible_card_load_samples_are_dropped():
     # 1.0.5 test run: one Windows counter sample of 16676396177372% ruined a scene's card load
     from dcstune.bench import sane_load
     assert sane_load(94) == 94.0 and sane_load(130.5) == 100.0 and sane_load(0) == 0.0
-    for bad in (16676396177372.0, -3, float("nan"), float("inf"), None, "x", 201):
+    assert sane_load(260) == 100.0                       # several engines summed on a busy card: fully busy
+    for bad in (16676396177372.0, -3, float("nan"), float("inf"), None, "x", 1001):
         assert sane_load(bad) is None
