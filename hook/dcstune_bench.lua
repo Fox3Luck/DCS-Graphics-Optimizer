@@ -511,16 +511,19 @@ end
 -- After the cockpit scene the player's copy would keep flying the route ahead of the computer's
 -- aircraft, so the outside scenes would draw and simulate one aircraft more than in a test without
 -- the cockpit scene. Take it out of the world; the free camera of the next scene does not need it.
+-- If it cannot be taken out, the test stops with a reason rather than report outside scenes that
+-- carried the extra aircraft.
 local COCKPIT_REMOVE_CODE = [[
   if not (Unit and Unit.getByName) then return 'ERR no Unit' end
   local u = Unit.getByName(%q)
   if not u then return 'gone' end
-  u:destroy()
+  local ok = pcall(function() u:destroy() end)
+  if not ok then return 'ERR destroy' end
   return 'removed'
 ]]
-local function removeCockpitAircraft()
+local function removeCockpitAircraft(unit)
   for _, src in ipairs({ "server", "mission" }) do
-    local ok, s = dostring(src, string.format(COCKPIT_REMOVE_CODE, "TUNE-COCKPIT-1"))
+    local ok, s = dostring(src, string.format(COCKPIT_REMOVE_CODE, tostring(unit or "TUNE-COCKPIT-1")))
     L("cockpit aircraft after its scene (" .. src .. "): " .. tostring(ok) .. " " .. tostring(s))
     if ok and (s == "removed" or s == "gone") then return true end
   end
@@ -558,7 +561,10 @@ local function endScene(t)
     r.shot = string.format("dcstune_%s_%s", tostring(trials[state.trial_i].tag or cfg.tag), r.name)
     pcall(function() DCS.makeScreenShot(r.shot) end)
   end
-  if D.scenes[i].cockpit then removeCockpitAircraft() end
+  if D.scenes[i].cockpit and not removeCockpitAircraft(D.scenes[i].unit) then
+    finish(false, "could not take the test aircraft out of the world after the cockpit scene")
+    return
+  end
   if i < #D.scenes then startScene(i + 1, t); return end
   local trial = trials[state.trial_i]
   state.done[#state.done + 1] = { tag = tostring(trial.tag or state.trial_i), applied = state.applied, scenes = state.results }

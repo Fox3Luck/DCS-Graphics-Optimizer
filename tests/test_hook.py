@@ -55,7 +55,8 @@ Export = { LoGetWorldObjects = function()
             end,
            LoSetCommand = function(c) W.cmd(c) end,
            LoGetSelfData = function()
-             if W.world_up and W.in_seat and not W.gone["TUNE-COCKPIT-1"] then return { LatLongAlt = {} } end
+             if W.world_up and W.in_seat and not W.gone["TUNE-COCKPIT-1"] and not W.gone["TUNE-COCKPIT-2"] then
+               return { LatLongAlt = {} } end
              return nil end,
            LoSetCameraPosition = function(p) W.cam(p.p.x, p.p.y, p.p.z, p.x.x, p.x.y, p.x.z) end }
 local cb
@@ -94,7 +95,7 @@ class World:
         self.dead_states, self.states_asked = {}, []
         self.loaded = self.foreign_mission = self.base_opt = None
         self.mission_name_unknown = False
-        self.in_seat, self.single, self.destroyed = True, 0, []
+        self.in_seat, self.single, self.destroyed = False, 0, []
 
     def destroy(self, state, name):
         self.destroyed.append((state, name, len(self.log)))
@@ -122,7 +123,7 @@ KEY = "0123456789abcdef0123456789abcdef"
 
 def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=400, hook_key=KEY, dead=(),
          wrap_dostring=None, no_direct=True, host_delay=0, host_refusals=0, freeze_after_start=0,
-         foreign_mission=None, mission_name_unknown=False, base_opt=None, no_editor=False, no_single=False):
+         foreign_mission=None, mission_name_unknown=False, base_opt=None, no_editor=False, no_single=False, in_seat=False):
     (tmp_path / "Config").mkdir()
     # the hook builds Windows paths; map them onto the temp dir
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
@@ -143,6 +144,7 @@ def _run(tmp_path, monkeypatch, directive, missing=None, fps=100, max_seconds=40
     lua.globals().py_remove = lambda p: (w.removed.append(p), real[p].unlink() if p in real else None)
     lua.execute("io.open = function(p, m) return py_open(p, m) end; os.remove = function(p) py_remove(p) end")
     w.no_direct = no_direct
+    w.in_seat = in_seat                      # the player is in an aircraft (cockpit tests only)
     w.host_delay = host_delay
     w.host_refusals, w.hosts = host_refusals, 0
     load, tick = lua.execute(HARNESS, w)
@@ -455,7 +457,7 @@ COCKPIT = {"name": "cockpit", "unit": "TUNE-COCKPIT-1", "cockpit": True}
 
 
 def test_cockpit_copy_leaves_the_world_before_the_outside_scenes(tmp_path, monkeypatch):
-    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES))
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), in_seat=True)
     assert w.exit and raw["ok"] is True, raw
     assert w.single == 1 and w.hosts == 0                  # a cockpit test never hosts
     assert [s["name"] for s in raw["scenes"]] == ["cockpit", "city", "airfield", "clouds"]
@@ -468,7 +470,7 @@ def test_cockpit_copy_leaves_the_world_before_the_outside_scenes(tmp_path, monke
 
 
 def test_cockpit_copy_removal_falls_back_to_the_mission_state(tmp_path, monkeypatch):
-    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), dead=("server",))
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), dead=("server",), in_seat=True)
     assert raw["ok"] is True, raw
     assert [(st, n) for st, n, _ in w.destroyed] == [("mission", "TUNE-COCKPIT-1")]
 
@@ -479,11 +481,7 @@ def test_test_without_cockpit_removes_nothing(tmp_path, monkeypatch):
 
 
 def test_not_in_the_seat_fails_plainly(tmp_path, monkeypatch):
-    def run():
-        return _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), max_seconds=120)
-    orig = World.__init__
-    monkeypatch.setattr(World, "__init__", lambda self, *a, **k: (orig(self, *a, **k), setattr(self, "in_seat", False))[0])
-    w, raw, _ = run()
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES), max_seconds=120)
     assert raw["ok"] is False and "cockpit" in raw["reason"] and w.destroyed == []
 
 
@@ -492,3 +490,23 @@ def test_host_refused_falls_back_to_single_player(tmp_path, monkeypatch):
     assert raw["ok"] is True, raw
     assert w.hosts >= 20 and w.single == 1
     assert [s["name"] for s in raw["scenes"]] == ["city", "airfield", "clouds"]
+
+
+def test_cockpit_copy_that_cannot_be_removed_stops_the_test(tmp_path, monkeypatch):
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[COCKPIT] + SCENES),
+                     dead=("server", "mission"), in_seat=True)
+    assert raw["ok"] is False and "out of the world" in raw["reason"] and w.destroyed == []
+    assert "scene 2 'city' start" not in "\n".join(w.log)
+
+
+def test_cockpit_as_the_last_scene(tmp_path, monkeypatch):
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=SCENES + [COCKPIT]), in_seat=True)
+    assert raw["ok"] is True, raw
+    assert [s["name"] for s in raw["scenes"]] == ["city", "airfield", "clouds", "cockpit"]
+    assert [(st, n) for st, n, _ in w.destroyed] == [("server", "TUNE-COCKPIT-1")]
+
+
+def test_removal_uses_the_scene_unit_name(tmp_path, monkeypatch):
+    other = dict(COCKPIT, unit="TUNE-COCKPIT-2")
+    w, raw, _ = _run(tmp_path, monkeypatch, dict(DIRECTIVE, scenes=[other] + SCENES), in_seat=True)
+    assert [n for _, n, _ in w.destroyed] == ["TUNE-COCKPIT-2"]
