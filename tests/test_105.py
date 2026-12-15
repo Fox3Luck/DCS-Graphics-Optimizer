@@ -130,3 +130,11 @@ def test_run_line_shows_each_scene_for_slow_first_runs():
     assert line == " [city 71 card 60% cpu 55%; clouds 89]"
     assert scene_detail([]) == "" and scene_detail(None) == "" and scene_detail(5) == "" and scene_detail("x") == ""
     assert scene_detail([{"name": "city", "avg_fps": 60, "gpu_busy": True}]) == " [city 60]"
+
+
+def test_impossible_card_load_samples_are_dropped():
+    # 1.0.5 test run: one Windows counter sample of 16676396177372% ruined a scene's card load
+    from dcstune.bench import sane_load
+    assert sane_load(94) == 94.0 and sane_load(130.5) == 100.0 and sane_load(0) == 0.0
+    for bad in (16676396177372.0, -3, float("nan"), float("inf"), None, "x", 201):
+        assert sane_load(bad) is None

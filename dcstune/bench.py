@@ -56,6 +56,21 @@ STUTTER_FACTOR = 2.5     # a frame this many times the median counts as a stutte
 
 
 
+def sane_load(util):
+    """A graphics card load sample as a percentage, or None when it cannot be one. Windows' per-process
+    engine counter now and then returns one absurd value (seen in the 1.0.5 test: 16676396177372%),
+    and one such sample ruined a scene's average card load in the log and the report. Summing a
+    process's engines can go a little over 100, so up to 200 is capped at 100; anything else is dropped."""
+    import math
+    try:
+        u = float(util)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(u) or u < 0 or u > 200:
+        return None
+    return min(u, 100.0)
+
+
 def scene_detail(scenes: list) -> str:
     """Each scene's average, card load and processor speed on one line (#75): when one run measures
     far slower than the next, this shows whether the whole run was slow or one scene, and whether
@@ -427,7 +442,7 @@ class GpuSampler:
     def _load_loop(self, interval):
         while not self._stop.wait(interval):
             try:
-                util = self._windows_load()
+                util = sane_load(self._windows_load())
                 if util is not None:
                     self.samples.append((time.time(), util))
             except Exception:
@@ -438,6 +453,7 @@ class GpuSampler:
             try:
                 mem, util = self._sample()
                 self.peak_mb = max(self.peak_mb, mem)
+                util = sane_load(util)
                 if util is not None:
                     self.util.append(util)
                     if not self._load_thread:
