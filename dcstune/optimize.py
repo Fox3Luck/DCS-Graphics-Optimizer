@@ -190,6 +190,10 @@ def held_back(result: dict) -> bool:
 
 MAX_FIRST_CHECKS = 2     # how often a test may measure the player's settings again to question the first run
 SUSPECT_FIRST = 1.15     # a setup at least as heavy as the player's own, this much faster: the first run was off
+SUSPECT_FIRST_LOW = 1.25 # the player's own settings measured again with a 1% low this much better: the first run
+                         # held a hitch (1.0.5 tests: a cold first run at 37 and 48 FPS, then 68 to 77). 1% lows
+                         # vary more than averages, so the bar is higher; never in a headset, where 1% lows
+                         # jump between refresh steps.
 
 
 class _FirstRunOff(Exception):
@@ -403,16 +407,30 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
         full_check = bool(vr_hz) or measure_fast is None
         log("Checking your current settings once more" + ("..." if full_check else " (short run)..."))
         quick = measure(None) if full_check else measure_fast(None)
-        if not quick.get("held_back") and quick["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
+
+        def faster(r):
+            return r["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST
+
+        def smoother(r):
+            return (not vr_hz and before.get("p1_low_fps", 0) > 0
+                    and r.get("p1_low_fps", 0) >= before["p1_low_fps"] * SUSPECT_FIRST_LOW)
+
+        if not quick.get("held_back") and (faster(quick) or smoother(quick)):
             if full_check:
                 again = quick
             else:
-                log("  The short run was clearly faster than the first run. Something else may have slowed the "
+                what = "clearly faster" if faster(quick) else "clearly smoother in its worst moments"
+                log(f"  The short run was {what} than the first run. Something else may have slowed the "
                     "PC then. Measuring your current settings again in full to be sure...")
                 again = measure(None)
-            if not again.get("held_back") and again["avg_fps"] >= before["avg_fps"] * SUSPECT_FIRST:
-                log(f"  Confirmed: your settings measure {again['avg_fps']:.0f} FPS, where the first run showed "
-                    f"{before['avg_fps']:.0f}. The first run is set aside and the test continues from this one.")
+            if not again.get("held_back") and (faster(again) or smoother(again)):
+                if faster(again):
+                    log(f"  Confirmed: your settings measure {again['avg_fps']:.0f} FPS, where the first run showed "
+                        f"{before['avg_fps']:.0f}. The first run is set aside and the test continues from this one.")
+                else:
+                    log(f"  Confirmed: your settings hold {again['p1_low_fps']:.0f} FPS in the worst moments, where the "
+                        f"first run showed {before['p1_low_fps']:.0f}. The first run is set aside and the test "
+                        "continues from this one.")
                 raise _FirstRunOff(before, again, copy.deepcopy(mdl.measured), disturbed, costs_done)
             log("  The full repeat did not confirm that, so the first run stands.")
     cur_quality = mdl.quality(current, cur_rung)

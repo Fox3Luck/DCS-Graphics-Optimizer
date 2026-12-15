@@ -209,3 +209,62 @@ def test_in_a_headset_the_end_check_is_a_full_run_and_is_its_own_repeat():
                        measure_fast=lambda c: (fast.append(c), slow_pc.measure(c))[1], vr_hz=90.0, steps=[90, 45])
     assert fast == []                                  # the short run is not used in a headset
     assert out.get("remeasured") and slow_pc.calls.count(None) == 2      # first run + one full check, no third
+
+
+# ---- 1.0.5: the end check also questions a first run whose 1% low alone was hit (Joe, 2026-12-15)
+class LowHitchPC(FakePC):
+    """The listed runs of the player's own settings (1 = the first) hold one hitch: a normal average, a
+    1% low cut to `share`. Seen on the test PC: a cold first run at 37 and 48 FPS, then 68 to 77."""
+    def __init__(self, *a, share=0.5, hitched=(1,), **kw):
+        super().__init__(*a, **kw)
+        self.share, self.hitched, self.own_runs = share, set(hitched), 0
+
+    def measure(self, changes):
+        r = super().measure(changes)
+        if changes is None:
+            self.own_runs += 1
+            if self.own_runs in self.hitched:
+                r = dict(r, p1_low_fps=r["p1_low_fps"] * self.share)
+        return r
+
+
+def _low_run(pc, cur, goal, log=QUIET, **kw):
+    return optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", goal, 16376, pc.measure, log=log,
+                        measure_fast=pc.measure, **kw)
+
+
+def test_end_check_catches_a_first_run_with_only_a_bad_low():
+    cur = _maxed()
+    true = FakePC(cur, 78, 100).measure(None)
+    goal = true["p1_low_fps"] * 0.8                    # held by the settings, missed by the hitched first run
+    lines = []
+    out = _low_run(LowHitchPC(cur, 78, 100), cur, goal, log=lines.append)
+    assert out.get("remeasured"), lines
+    assert abs(out["before"]["p1_low_fps"] - true["p1_low_fps"]) < 0.01      # the report shows the repeat
+    assert out["keep_current"] and out["target_reached"]
+    assert any("smoother in its worst moments" in l for l in lines)
+    assert any("in the worst moments, where the first run showed" in l for l in lines)
+
+
+def test_small_low_differences_do_not_trigger_a_repeat():
+    cur = _maxed()
+    pc = LowHitchPC(cur, 78, 100, share=0.85)          # 1/0.85 = 1.18: under the 1.25 bar
+    out = _low_run(pc, cur, FakePC(cur, 78, 100).measure(None)["p1_low_fps"] * 0.8)
+    assert "remeasured" not in out and pc.own_runs == 2      # the first run and the short check only
+
+
+def test_a_low_the_full_repeat_does_not_confirm_stands():
+    cur = _maxed()
+    pc = LowHitchPC(cur, 78, 100, hitched=(1, 3))      # the short check is clean, the full repeat hitches again
+    lines = []
+    out = _low_run(pc, cur, FakePC(cur, 78, 100).measure(None)["p1_low_fps"] * 0.8, log=lines.append)
+    assert "remeasured" not in out and pc.own_runs == 3
+    assert any("did not confirm" in l for l in lines)
+
+
+def test_no_low_check_in_a_headset():
+    cur = _maxed()
+    pc = LowHitchPC(cur, 78, 100)
+    out = optimize.run(M.Model(78, 100, 2560, 1440), cur, "nvidia", 45, 16376, pc.measure, log=QUIET,
+                       measure_fast=pc.measure, vr_hz=90.0, steps=[90, 45])
+    assert "remeasured" not in out
