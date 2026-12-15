@@ -533,8 +533,17 @@ local function removeCockpitAircraft(unit)
   return false
 end
 
+-- The first outside scene after the cockpit scene sees the town from outside for the first time in
+-- this DCS start (without the cockpit scene it had the whole settle time for that), so it gets a longer
+-- untimed lead: on a cold first run the first seconds held one long hitch (1.0.5 test, city 1% low
+-- 37 FPS at a 98 FPS average, 77 on the repeat).
+local AFTER_COCKPIT_LEAD = 10
+
 local function startScene(i, t)
   state.scene_i, state.scene_t0, state.last = i, t, nil
+  local prev = D.scenes[i - 1]
+  state.lead = (prev and prev.cockpit and not D.scenes[i].cockpit)
+               and math.max(cfg.scene_lead, AFTER_COCKPIT_LEAD) or cfg.scene_lead
   state.subj, state.vel = nil, { x = 0, y = 0, z = 0 }
   local scene = D.scenes[i]
   state.results[i] = { name = tostring(scene.name), ms = {} }
@@ -694,7 +703,7 @@ function h.onSimulationFrame()
   if state.frames % 12 == 0 then updateSubject(scene, t) end
   if not scene.cockpit then setCamera(scene, t) end
   local since = t - state.scene_t0
-  if since >= cfg.scene_lead then
+  if since >= state.lead then
     if state.last then
       local ms = state.results[state.scene_i].ms
       ms[#ms + 1] = string.format("%.3f", (t - state.last) * 1000)
@@ -703,7 +712,7 @@ function h.onSimulationFrame()
     end
     state.last = t
   end
-  if since >= cfg.scene_lead + cfg.scene_sec then endScene(t) end
+  if since >= state.lead + cfg.scene_sec then endScene(t) end
 end
 
 DCS.setUserCallbacks(h)
