@@ -128,4 +128,5 @@ def test_run_line_shows_each_scene_for_slow_first_runs():
                          {"name": "clouds", "avg_fps": 89.0},
                          {"name": "bad", "avg_fps": None}, "junk"])
     assert line == " [city 71 card 60% cpu 55%; clouds 89]"
-    assert scene_detail([]) == "" and scene_detail(None) == ""
+    assert scene_detail([]) == "" and scene_detail(None) == "" and scene_detail(5) == "" and scene_detail("x") == ""
+    assert scene_detail([{"name": "city", "avg_fps": 60, "gpu_busy": True}]) == " [city 60]"

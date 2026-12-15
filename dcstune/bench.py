@@ -60,13 +60,16 @@ def scene_detail(scenes: list) -> str:
     """Each scene's average, card load and processor speed on one line (#75): when one run measures
     far slower than the next, this shows whether the whole run was slow or one scene, and whether
     the card or the processor was held back. Never raises."""
+    if not isinstance(scenes, (list, tuple)):
+        return ""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     bits = []
-    for sc in scenes or []:
+    for sc in scenes:
         try:
             b = f"{sc.get('name')} {float(sc['avg_fps']):.0f}"
-            if isinstance(sc.get("gpu_busy"), (int, float)):
+            if num(sc.get("gpu_busy")):
                 b += f" card {sc['gpu_busy']:.0f}%"
-            if isinstance(sc.get("cpu_speed_pct"), (int, float)):
+            if num(sc.get("cpu_speed_pct")):
                 b += f" cpu {sc['cpu_speed_pct']:.0f}%"
             bits.append(b)
         except (KeyError, TypeError, ValueError, AttributeError):
@@ -952,7 +955,7 @@ class Bench:
         result["changes"] = changes
         s = summarize(result)
         self.log(f"  {tag}: avg {s['avg_fps']:.0f} FPS, 1% low {s['p1_low_fps']:.0f} FPS, "
-                 f"VRAM {result['vram_peak_mb']} MB, {seconds}s" + scene_detail(result["scenes"]))
+                 f"VRAM {result['vram_peak_mb']} MB, {seconds}s" + scene_detail(result.get("scenes")))
         s["raw"] = result
         return s
 
