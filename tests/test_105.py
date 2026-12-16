@@ -190,3 +190,18 @@ def test_only_the_newest_setups_are_kept(tmp_path):
         rate.save_calibration(profile, {"gpu": {"name": f"card{i}"}, "cpu": "CPU"}, flat, {"n": i})
     sets = json.loads((tmp_path / "Config" / rate.CALIBRATION_NAME).read_text())["sets"]
     assert len(sets) == rate.MAX_SETS and sets[0]["n"] == 3 and sets[-1]["n"] == rate.MAX_SETS + 2
+
+
+def test_measured_results_stay_with_their_own_setup(tmp_path):
+    from dcstune import rate
+    (tmp_path / "Config").mkdir()
+    profile = {"path": str(tmp_path)}
+    info = {"gpu": {"name": "RTX"}, "cpu": "CPU"}
+    cockpit = dict(info, bench_scene=["caucasus", "FA-18C_hornet"], bench_cockpit=True)
+    a = {"graphics.width": 3840, "graphics.height": 2160, "graphics.AA": "DLAA"}
+    b = dict(a, **{"graphics.AA": "DLSS"})
+    rate.save_calibration(profile, cockpit, a, {}, [(a, {"p1_low_fps": 70, "avg_fps": 95, "vram_peak_mb": 8000})])
+    rate.save_calibration(profile, info, a, {}, [(b, {"p1_low_fps": 90, "avg_fps": 118, "vram_peak_mb": 7500})])
+    assert list(rate.load_calibration(profile, cockpit, a)["results"]) == [rate.config_key(a)]
+    assert list(rate.load_calibration(profile, info, a)["results"]) == [rate.config_key(b)]
+    assert rate.load_calibration(profile, cockpit, a)["results"][rate.config_key(a)]["p1_low_fps"] == 70

@@ -51,6 +51,11 @@ def config_key(options: dict) -> str:
 MAX_SETS = 12     # test setups remembered: map and aircraft, cockpit, busy scene, headset or monitor (1.0.5)
 
 
+def _stored_fingerprint(info: dict, options: dict) -> dict:
+    """The fingerprint as it reads back from the file, so a tuple in it can never make a set miss itself."""
+    return json.loads(json.dumps(_fingerprint(info, options)))
+
+
 def _calibration_sets(profile: dict) -> list[dict]:
     """Every saved set of measurements, oldest first. Up to 1.0.4 the file held one set for the
     last test's setup only, so switching the test aircraft or the cockpit option fell back to the
@@ -78,7 +83,7 @@ def save_calibration(profile: dict, info: dict, options: dict, learned: dict,
     that settings which were really measured are shown with their measured numbers.
     Each test setup keeps its own set; sets for other setups are left as they are."""
     from .optionslua import atomic_write
-    fp = _fingerprint(info, options)
+    fp = _stored_fingerprint(info, options)
     sets = _calibration_sets(profile)
     old = next((d for d in sets if d["fingerprint"] == fp), {})
     kept = dict(old.get("results") or {})
@@ -93,7 +98,7 @@ def save_calibration(profile: dict, info: dict, options: dict, learned: dict,
 
 def load_calibration(profile: dict, info: dict, options: dict) -> dict | None:
     """The saved measurements for this same hardware, resolution and test setup; None if there are none."""
-    fp = _fingerprint(info, options)
+    fp = _stored_fingerprint(info, options)
     return next((d for d in reversed(_calibration_sets(profile)) if d["fingerprint"] == fp), None)
 
 
