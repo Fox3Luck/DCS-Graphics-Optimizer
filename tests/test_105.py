@@ -139,3 +139,54 @@ def test_impossible_card_load_samples_are_dropped():
     assert sane_load(260) == 100.0                       # several engines summed on a busy card: fully busy
     for bad in (16676396177372.0, -3, float("nan"), float("inf"), None, "x", 1001):
         assert sane_load(bad) is None
+
+
+def test_each_test_setup_keeps_its_own_measurements(tmp_path):
+    # 1.0.5: switching the test aircraft or the cockpit option no longer throws the other set away
+    import json
+    from dcstune import rate
+    (tmp_path / "Config").mkdir()
+    profile = {"path": str(tmp_path)}
+    info = {"gpu": {"name": "RTX"}, "cpu": "CPU"}
+    flat = {"graphics.width": 3840, "graphics.height": 2160}
+    cockpit = dict(info, bench_scene=["caucasus", "FA-18C_hornet"], bench_cockpit=True)
+    other = dict(info, bench_scene=["syria", "F-14B"])
+    rate.save_calibration(profile, cockpit, flat, {"low_ratio": 0.7})
+    rate.save_calibration(profile, info, flat, {"low_ratio": 0.8})
+    assert rate.load_calibration(profile, cockpit, flat)["low_ratio"] == 0.7
+    assert rate.load_calibration(profile, info, flat)["low_ratio"] == 0.8
+    assert rate.load_calibration(profile, other, flat) is None
+    rate.save_calibration(profile, info, flat, {"low_ratio": 0.9})          # replaces only its own set
+    assert rate.load_calibration(profile, info, flat)["low_ratio"] == 0.9
+    assert rate.load_calibration(profile, cockpit, flat)["low_ratio"] == 0.7
+    data = json.loads((tmp_path / "Config" / rate.CALIBRATION_NAME).read_text())
+    assert len(data["sets"]) == 2 and data["sets"][-1]["low_ratio"] == 0.9
+
+
+def test_a_1_0_4_calibration_file_still_loads_and_is_kept(tmp_path):
+    import json
+    from dcstune import rate
+    (tmp_path / "Config").mkdir()
+    profile = {"path": str(tmp_path)}
+    info = {"gpu": {"name": "RTX"}, "cpu": "CPU"}
+    flat = {"graphics.width": 1920, "graphics.height": 1080}
+    path = tmp_path / "Config" / rate.CALIBRATION_NAME
+    path.write_text(json.dumps({"low_ratio": 0.6, "fingerprint": rate._fingerprint(info, flat), "results": {}}))
+    assert rate.load_calibration(profile, info, flat)["low_ratio"] == 0.6
+    rate.save_calibration(profile, dict(info, bench_busy=True, bench_scene=["caucasus", "Su-25T"]), flat, {"low_ratio": 0.5})
+    assert rate.load_calibration(profile, info, flat)["low_ratio"] == 0.6      # the old set survives a new setup
+    for junk in ("[]", "{}", "not json", '{"sets": [1, {"fingerprint": "x"}]}'):
+        path.write_text(junk)
+        assert rate.load_calibration(profile, info, flat) is None
+
+
+def test_only_the_newest_setups_are_kept(tmp_path):
+    import json
+    from dcstune import rate
+    (tmp_path / "Config").mkdir()
+    profile = {"path": str(tmp_path)}
+    flat = {"graphics.width": 1920, "graphics.height": 1080}
+    for i in range(rate.MAX_SETS + 3):
+        rate.save_calibration(profile, {"gpu": {"name": f"card{i}"}, "cpu": "CPU"}, flat, {"n": i})
+    sets = json.loads((tmp_path / "Config" / rate.CALIBRATION_NAME).read_text())["sets"]
+    assert len(sets) == rate.MAX_SETS and sets[0]["n"] == 3 and sets[-1]["n"] == rate.MAX_SETS + 2

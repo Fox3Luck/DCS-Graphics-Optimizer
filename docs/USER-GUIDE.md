@@ -369,7 +369,7 @@ Kept:
   and `audit.json`, a plain list of what the tool saw and measured (hardware, DCS version,
   VR headset and software, graphics and VR settings, results). It has no names, folder paths or
   account details, and the tool never sends it anywhere; it is there for you to share if asked
-- `Config\dcstune-calibration.json` — what the last test learned about your PC
+- `Config\dcstune-calibration.json` — what tests learned about your PC, one set for each test setup (map, aircraft, cockpit scene, headset)
 - `Config\dcstune-prefs.json` — what you picked in the window, if anything: your headset, the
   refresh rate you run it at, and your own frame-rate goal
 - `Config\options.lua.dcstune-bak-<date>-<time>` — your settings from before each Apply

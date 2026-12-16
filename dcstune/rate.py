@@ -48,31 +48,53 @@ def config_key(options: dict) -> str:
     return hashlib.sha1(json.dumps([[k, norm(options.get(k))] for k in sorted(keys)]).encode()).hexdigest()[:16]
 
 
+MAX_SETS = 12     # test setups remembered: map and aircraft, cockpit, busy scene, headset or monitor (1.0.5)
+
+
+def _calibration_sets(profile: dict) -> list[dict]:
+    """Every saved set of measurements, oldest first. Up to 1.0.4 the file held one set for the
+    last test's setup only, so switching the test aircraft or the cockpit option fell back to the
+    generic estimate until the next test (seen on an RTX 4080 at 4K: an estimated F where the
+    measured numbers were well within the goal). Such a file is read as a list of one."""
+    path = Path(profile["path"]) / "Config" / CALIBRATION_NAME
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if isinstance(data, dict) and isinstance(data.get("sets"), list):
+        sets = data["sets"]
+    elif isinstance(data, dict) and "fingerprint" in data:
+        sets = [data]
+    else:
+        return []
+    return [d for d in sets if isinstance(d, dict) and isinstance(d.get("fingerprint"), dict)]
+
+
 def save_calibration(profile: dict, info: dict, options: dict, learned: dict,
                      results: list[tuple[dict, dict]] = ()) -> None:
     """Keep what a benchmark learned about this PC so later no-benchmark scorecards
     are estimated from real measurements instead of the generic hardware table.
     results: (flat options, measured summary) pairs from this test; they are kept so
-    that settings which were really measured are shown with their measured numbers."""
+    that settings which were really measured are shown with their measured numbers.
+    Each test setup keeps its own set; sets for other setups are left as they are."""
     from .optionslua import atomic_write
-    old = load_calibration(profile, info, options) or {}
+    fp = _fingerprint(info, options)
+    sets = _calibration_sets(profile)
+    old = next((d for d in sets if d["fingerprint"] == fp), {})
     kept = dict(old.get("results") or {})
     for opts, res in results:
         kept.pop(config_key(opts), None)       # re-insert so the newest are last
         kept[config_key(opts)] = {k: res.get(k) for k in ("p1_low_fps", "avg_fps", "vram_peak_mb")}
-    data = dict(learned, fingerprint=_fingerprint(info, options),
-                results=dict(list(kept.items())[-MAX_RESULTS:]))
-    atomic_write(Path(profile["path"]) / "Config" / CALIBRATION_NAME, json.dumps(data).encode())
+    data = dict(learned, fingerprint=fp, results=dict(list(kept.items())[-MAX_RESULTS:]))
+    sets = [d for d in sets if d["fingerprint"] != fp] + [data]      # the newest set last
+    atomic_write(Path(profile["path"]) / "Config" / CALIBRATION_NAME,
+                 json.dumps({"sets": sets[-MAX_SETS:]}).encode())
 
 
 def load_calibration(profile: dict, info: dict, options: dict) -> dict | None:
-    """None unless a saved calibration exists for this same hardware and resolution."""
-    path = Path(profile["path"]) / "Config" / CALIBRATION_NAME
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    return data if data.get("fingerprint") == _fingerprint(info, options) else None
+    """The saved measurements for this same hardware, resolution and test setup; None if there are none."""
+    fp = _fingerprint(info, options)
+    return next((d for d in reversed(_calibration_sets(profile)) if d["fingerprint"] == fp), None)
 
 
 GRADES = [(85, "A"), (70, "B"), (55, "C"), (40, "D"), (0, "F")]
