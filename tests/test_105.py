@@ -205,3 +205,20 @@ def test_measured_results_stay_with_their_own_setup(tmp_path):
     assert list(rate.load_calibration(profile, cockpit, a)["results"]) == [rate.config_key(a)]
     assert list(rate.load_calibration(profile, info, a)["results"]) == [rate.config_key(b)]
     assert rate.load_calibration(profile, cockpit, a)["results"][rate.config_key(a)]["p1_low_fps"] == 70
+
+
+def test_parked_cores_only_when_dcs_logged_it(tmp_path):
+    p = _profile(tmp_path); (p / "Logs").mkdir()
+    assert stutter.parked_cores(p) is None                       # no log at all
+    (p / "Logs" / "dcs.log").write_text("INFO APP (Main): CPU cores: 8, threads: 16\nall CPU cores have the same efficiency class 0\n")
+    assert stutter.parked_cores(p) is None
+    (p / "Logs" / "dcs.log").write_text("INFO APP (Main): CPU cores: 24\nWARNING EDCORE (Main): CPU HAS PARKED LOGICAL CORES\n")
+    assert stutter.parked_cores(p)["key"] == "parked_cores"
+
+
+def test_memory_compression_only_on_small_memory_pcs_with_it_on():
+    assert stutter.memory_compression(64, True) is None
+    assert stutter.memory_compression(32, False) is None
+    assert stutter.memory_compression(None, True) is None
+    f = stutter.memory_compression(16, True)
+    assert f["key"] == "memory_compression" and "16 GB" in f["text"] and "Enable-MMAgent" in f["fix"]

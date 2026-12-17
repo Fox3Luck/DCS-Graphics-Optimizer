@@ -126,6 +126,52 @@ def _paging_files() -> list[str] | None:
         return None
 
 
+def parked_cores(profile: Path) -> dict | None:
+    """DCS writes "CPU HAS PARKED LOGICAL CORES" to its log at start when Windows has some cores asleep.
+    Players with hybrid CPUs (performance and efficiency cores) report stutter with it (#64)."""
+    text = _text(profile / "Logs" / "dcs.log") or ""
+    if not re.search(r"cpu has parked logical cores", text, re.I):
+        return None
+    return {"key": "parked_cores", "title": "DCS reports parked CPU cores",
+            "text": "When DCS last started, its log said that Windows had put some CPU cores to sleep "
+                    "(core parking). DCS spreads its work over the cores it sees at startup, and players see "
+                    "hitches when work lands on a sleeping core, most of all on CPUs with performance and "
+                    "efficiency cores.",
+            "fix": "Switch Windows to the High performance (or Ultimate Performance) power plan while you fly, "
+                   "then start DCS again and check that the line \"CPU HAS PARKED LOGICAL CORES\" is gone "
+                   "from Logs\\dcs.log. On CPUs with efficiency cores, some players also limit DCS to the "
+                   "performance cores (Task Manager, Details, Set affinity)."}
+
+
+def memory_compression(ram_gb, on=None) -> dict | None:
+    """on: whether Windows memory compression is switched on; asked here when not given."""
+    if not ram_gb or ram_gb > 32:
+        return None
+    if on is None:
+        on = _compression_on()
+    if not on:
+        return None
+    return {"key": "memory_compression", "title": "Windows compresses memory",
+            "text": f"This PC has {ram_gb:.0f} GB of memory and Windows memory compression is on. When DCS "
+                    "runs short of memory, Windows compresses and unpacks parts of it on the fly, and some "
+                    "players see pauses from that in large missions. On PCs that do not run short it costs "
+                    "next to nothing. The tool cannot tell how often this PC runs short.",
+            "fix": "To try without it: open PowerShell as administrator, run Disable-MMAgent -MemoryCompression "
+                   "and restart the PC. Enable-MMAgent -MemoryCompression turns it back on."}
+
+
+def _compression_on() -> bool | None:
+    try:
+        import subprocess
+        from . import winproc
+        out = winproc.run([winproc.powershell(), "-NoProfile", "-Command", "(Get-MMAgent).MemoryCompression"],
+                          capture_output=True, text=True, errors="replace", timeout=15,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip().lower()
+        return {"true": True, "false": False}.get(out)
+    except Exception:
+        return None
+
+
 def frame_limit(options: dict, refresh, in_headset: bool) -> dict | None:
     cap = options.get("graphics.maxFPS")
     if in_headset or not isinstance(cap, (int, float)) or not refresh or cap <= 0 or cap >= refresh:
@@ -151,7 +197,7 @@ def checks(profile_dir, info: dict, options: dict, in_headset: bool = False) -> 
         return out
     for fn in (lambda: frame_limit(options, refresh, in_headset), lambda: hotplug(profile),
                lambda: export_twice(profile), lambda: world_objects(profile),
-               lambda: page_file(ram)):
+               lambda: page_file(ram), lambda: parked_cores(profile), lambda: memory_compression(ram)):
         try:
             found = fn()
         except Exception:
