@@ -220,5 +220,26 @@ def test_memory_compression_only_on_small_memory_pcs_with_it_on():
     assert stutter.memory_compression(64, True) is None
     assert stutter.memory_compression(32, False) is None
     assert stutter.memory_compression(None, True) is None
+    assert stutter.memory_compression(32, True) is not None           # a 32 GB PC is included
     f = stutter.memory_compression(16, True)
     assert f["key"] == "memory_compression" and "16 GB" in f["text"] and "Enable-MMAgent" in f["fix"]
+
+
+def test_powershell_true_false_read_in_any_encoding():
+    assert stutter._parse_bool(b"True\r\n") is True
+    assert stutter._parse_bool("\ufeffFalse\r\n") is False
+    assert stutter._parse_bool("True\r\n".encode("utf-16-le")) is True
+    assert stutter._parse_bool("WARNING: something\r\nTrue\r\n") is True
+    assert stutter._parse_bool(b"") is None and stutter._parse_bool(b"Access denied") is None
+
+
+def test_checks_include_the_new_findings_and_leave_out_failures(tmp_path, monkeypatch):
+    p = _profile(tmp_path, autoexec="no_device_hotplug = true\n"); (p / "Logs").mkdir()
+    (p / "Logs" / "dcs.log").write_text("CPU HAS PARKED LOGICAL CORES\n")
+    monkeypatch.setattr(stutter, "_compression_on", lambda: True)
+    monkeypatch.setattr(stutter, "_paging_files", lambda: None)
+    keys = [f["key"] for f in stutter.checks(p, {"ram_gb": 16}, {})]
+    assert "parked_cores" in keys and "memory_compression" in keys
+    monkeypatch.setattr(stutter, "_compression_on", lambda: 1 / 0)
+    keys = [f["key"] for f in stutter.checks(p, {"ram_gb": 16}, {})]
+    assert "parked_cores" in keys and "memory_compression" not in keys

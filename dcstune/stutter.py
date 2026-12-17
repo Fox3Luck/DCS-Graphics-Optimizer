@@ -128,13 +128,14 @@ def _paging_files() -> list[str] | None:
 
 def parked_cores(profile: Path) -> dict | None:
     """DCS writes "CPU HAS PARKED LOGICAL CORES" to its log at start when Windows has some cores asleep.
-    Players with hybrid CPUs (performance and efficiency cores) report stutter with it (#64)."""
+    Players with hybrid CPUs (performance and efficiency cores) report stutter with it (#64). DCS starts a
+    new dcs.log every time it starts (the old one is zipped), so a hit is from the last start."""
     text = _text(profile / "Logs" / "dcs.log") or ""
     if not re.search(r"cpu has parked logical cores", text, re.I):
         return None
     return {"key": "parked_cores", "title": "DCS reports parked CPU cores",
             "text": "When DCS last started, its log said that Windows had put some CPU cores to sleep "
-                    "(core parking). DCS spreads its work over the cores it sees at startup, and players see "
+                    "(core parking). DCS spreads its work over the cores it sees at startup, and some players see "
                     "hitches when work lands on a sleeping core, most of all on CPUs with performance and "
                     "efficiency cores.",
             "fix": "Switch Windows to the High performance (or Ultimate Performance) power plan while you fly, "
@@ -160,14 +161,23 @@ def memory_compression(ram_gb, on=None) -> dict | None:
                    "and restart the PC. Enable-MMAgent -MemoryCompression turns it back on."}
 
 
+def _parse_bool(out) -> bool | None:
+    """The last True/False PowerShell printed, whatever the encoding (a BOM, UTF-16 nulls, a warning line
+    before it); anything else is unknown."""
+    if isinstance(out, bytes):
+        out = out.replace(b"\x00", b"").decode("utf-8", errors="replace")
+    found = re.findall(r"\b(true|false)\b", out or "", re.I)
+    return found[-1].lower() == "true" if found else None
+
+
 def _compression_on() -> bool | None:
     try:
         import subprocess
         from . import winproc
         out = winproc.run([winproc.powershell(), "-NoProfile", "-Command", "(Get-MMAgent).MemoryCompression"],
-                          capture_output=True, text=True, errors="replace", timeout=15,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip().lower()
-        return {"true": True, "false": False}.get(out)
+                          capture_output=True, timeout=5,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return _parse_bool(out)
     except Exception:
         return None
 
