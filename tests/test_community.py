@@ -22,13 +22,15 @@ def test_only_the_known_pages_can_be_opened(monkeypatch):
     assert "Discord" in app.handle("POST", "/api/open-link", {"which": "discord"})["message"]
     assert "MissionRX" in app.handle("POST", "/api/open-link", {"which": "missionrx"})["message"]
     assert "Fox3 server" in app.handle("POST", "/api/open-link", {"which": "servers"})["message"]
+    assert "Fox3Servers.com" in app.handle("POST", "/api/open-link", {"which": "fox3"})["message"]
     assert opened == ["https://github.com/Fox3Luck/DCS-Graphics-Optimizer/issues",
                       "https://discord.com/channels/814940459134484511/1571736773682274427",
-                      "https://fox3servers.com/mission-reliability", "https://fox3servers.com/servers/dcs"]
+                      "https://fox3servers.com/mission-reliability", "https://fox3servers.com/servers/dcs",
+                      "https://fox3servers.com/"]
     for bad in ("https://example.com", "", None, "releases"):
         with pytest.raises(RuntimeError):
             app.handle("POST", "/api/open-link", {"which": bad})
-    assert len(opened) == 4
+    assert len(opened) == 5
 
 
 def test_result_sharing_is_gone():
@@ -59,3 +61,11 @@ def test_one_multiplayer_line_in_the_window_and_the_saved_report():
     assert text(saved).count(line) == 1
     assert f'href="{community.LINKS["missionrx"]}"' in saved and f'href="{community.LINKS["servers"]}"' in saved
     assert set(community.OPENED) == set(community.LINKS)
+
+
+def test_the_window_and_the_saved_report_say_who_made_it():
+    window = (SRC / "ui.html").read_text(encoding="utf-8")
+    head = window[window.index("<h1>"):window.index('id="subtitle"')]
+    assert "Made by Fox3 Managed Solutions" in head and 'data-link="fox3"' in head and "Fox3Servers.com" in head
+    saved = report.page({"before": {}})
+    assert "made by Fox3 Managed Solutions" in saved and 'href="https://fox3servers.com/"' in saved

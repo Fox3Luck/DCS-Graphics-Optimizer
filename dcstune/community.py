@@ -13,12 +13,14 @@ LINKS = {
     # Joe, 2026-12-24: one line under the results for pilots whose PC is tuned but multiplayer still stutters.
     "missionrx": "https://fox3servers.com/mission-reliability",
     "servers": "https://fox3servers.com/servers/dcs",
+    "fox3": "https://fox3servers.com/",       # "Made by" line under the title (Joe, 2026-12-24)
 }
 OPENED = {
     "issues": "The project's GitHub issues are open in your browser.",
     "discord": "The Discord channel is open in your browser.",
     "missionrx": "MissionRX is open in your browser.",
     "servers": "The Fox3 server page is open in your browser.",
+    "fox3": "Fox3Servers.com is open in your browser.",
 }
 
 

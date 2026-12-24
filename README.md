@@ -1,5 +1,7 @@
 # DCS Graphics Optimizer
 
+Made by Fox3 Managed Solutions, home of [Fox3 Servers](https://fox3servers.com).
+
 DCS Graphics Optimizer looks at your PC and your DCS World graphics settings, tests
 them by actually running DCS, and recommends the best-looking settings your PC can
 run smoothly. Nothing is changed until you press **Apply**, and **Undo** puts your old

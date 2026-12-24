@@ -488,12 +488,14 @@ body {{ margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe 
 main {{ max-width:920px; margin:0 auto; padding:24px 16px 40px; }}
 h1 {{ font-size:22px; margin:0 0 14px; }}
 .card {{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; }}
-.more {{ margin:14px 0 0; }} .more a {{ color:var(--accent); }}
+.more {{ margin:14px 0 0; }} .more a, footer a {{ color:var(--accent); }}
 footer {{ color:var(--dim); font-size:13px; margin-top:16px; }}
 </style></head><body><main>
 <h1>DCS Graphics Optimizer &ndash; test report</h1>
 <div class="card">{fragment(rep)}<div class="rep">{pc}</div><p class="more">{MULTIPLAYER}</p></div>
 <footer>{_footer(rep)} Other maps, missions and multiplayer servers will run differently.
-Made by DCS Graphics Optimizer; nothing in this report was sent anywhere.</footer>
+Measured with DCS Graphics Optimizer; nothing in this report was sent anywhere.<br>
+DCS Graphics Optimizer is made by Fox3 Managed Solutions &middot;
+<a href="{LINKS["fox3"]}" target="_blank" rel="noopener">Fox3Servers.com</a></footer>
 </main></body></html>
 """
