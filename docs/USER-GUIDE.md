@@ -203,6 +203,13 @@ saved report** to see it in your browser. It is in
 as `report.html` with the screenshots beside it; send the whole folder if you want to
 show someone. The result stays in the window after you press Apply, marked as applied.
 
+### If multiplayer still stutters
+
+The tool tunes your PC. A stutter you only get in multiplayer can also come from the mission or the
+server. One line under the result links to [MissionRX](https://fox3servers.com/mission-reliability),
+which checks a mission file, and to [Fox3 dedicated servers](https://fox3servers.com/servers/dcs).
+The links only open those pages in your browser; the tool sends nothing to them.
+
 A saved report looks like this:
 
 ![A saved test report](img/sample-report.png)

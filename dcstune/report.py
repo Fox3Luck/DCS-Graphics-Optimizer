@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from html import escape as e
 
+from .community import LINKS
+
 SCENE_LABELS = {"city": "City pass", "airfield": "Airfield ramp", "clouds": "Cloud layer", "busy": "Busy airfield",
                 "cockpit": "City pass, from the cockpit"}
 
@@ -466,6 +468,11 @@ def _footer(rep: dict) -> str:
             f"ramp, a cloud layer{busy}).")
 
 
+MULTIPLAYER = (f'PC tuned, but multiplayer still stutters? Check your mission with <a href="{LINKS["missionrx"]}" '
+               f'target="_blank" rel="noopener">MissionRX</a>, or run it on a <a href="{LINKS["servers"]}" '
+               f'target="_blank" rel="noopener">Fox3 dedicated server</a>.')
+
+
 def page(rep: dict) -> str:
     """Self-contained report page; screenshots are files in the same folder."""
     hw = "".join(f"<tr><td class='dim'>{e(str(r['label']))}</td><td>{e(str(r['value']))}</td></tr>"
@@ -481,10 +488,11 @@ body {{ margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe 
 main {{ max-width:920px; margin:0 auto; padding:24px 16px 40px; }}
 h1 {{ font-size:22px; margin:0 0 14px; }}
 .card {{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; }}
+.more {{ margin:14px 0 0; }} .more a {{ color:var(--accent); }}
 footer {{ color:var(--dim); font-size:13px; margin-top:16px; }}
 </style></head><body><main>
 <h1>DCS Graphics Optimizer &ndash; test report</h1>
-<div class="card">{fragment(rep)}<div class="rep">{pc}</div></div>
+<div class="card">{fragment(rep)}<div class="rep">{pc}</div><p class="more">{MULTIPLAYER}</p></div>
 <footer>{_footer(rep)} Other maps, missions and multiplayer servers will run differently.
 Made by DCS Graphics Optimizer; nothing in this report was sent anywhere.</footer>
 </main></body></html>

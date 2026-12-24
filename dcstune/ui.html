@@ -24,6 +24,7 @@
   button { font:inherit; padding:10px 18px; border-radius:8px; border:1px solid var(--line);
            background:var(--panel); color:var(--text); cursor:pointer; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#06121c; font-weight:600; }
+  button.link { padding:0; border:0; background:none; color:var(--accent); text-decoration:underline; }
   button.big { font-size:17px; padding:13px 26px; }
   .apply-bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; margin:6px 0 14px; padding:12px 14px;
                border:2px solid var(--accent); border-radius:10px; }
@@ -173,6 +174,8 @@
         <button id="open-report">Open the saved report</button>
       </div>
       <p class="sub" id="report-where" style="margin:10px 0 0"></p>
+      <!-- The same line as report.MULTIPLAYER, for the saved report. -->
+      <p id="multiplayer" style="margin:14px 0 0">PC tuned, but multiplayer still stutters? Check your mission with <button class="link" data-link="missionrx">MissionRX</button>, or run it on a <button class="link" data-link="servers">Fox3 dedicated server</button>.</p>
     </div>
   </div>
   <div class="card" style="margin-top:14px">
