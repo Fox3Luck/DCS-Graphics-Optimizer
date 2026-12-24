@@ -1,3 +1,3 @@
 # DCS Graphics Optimizer - Fox3 Managed Solutions Inc.
 # Created 2026-11-10. Package marker; holds the version number.
-__version__ = "1.0.5"
+__version__ = "1.0.6"
