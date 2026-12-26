@@ -55,6 +55,10 @@ in the hook apply at the next mission start without restarting DCS. **Not yet ve
   the test runs of 2026-11-20 (Crystal Light): all 9 runs in standby from start to finish measured exactly 13 FPS,
   the 2 runs asleep for part of the time measured 29 and 23 FPS, and no run outside standby was held. Screens off alone does not
   slow DCS. `dcstune/headset.py` reads these lines (#62). DCS itself does not log the OpenXR session state.
+  Tried live on 2026-12-25 with a Crystal Light: Pimax wrote the line within half a second of falling asleep. DCS
+  started with the headset asleep did not wake it (13 FPS in every scene, refused by the test); once the headset was
+  woken, the waiting test went on and measured the same as the first run (29 FPS average, 1% low 11). The wear sensor
+  line (`proximity`) stayed at 0 while the headset was worn, so it can't be used.
 
 ## 3. Pimax official guidance (vendor — trust for Pimax-specific switches)
 
