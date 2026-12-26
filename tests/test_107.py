@@ -43,6 +43,9 @@ def test_only_a_running_pimax_headset_can_be_asleep(tmp_path, monkeypatch):
     new.write_text("[26-11-21 09:00:00.100][  332][info][PSRV] start\n")
     os.utime(old, (1000, 1000))
     assert headset.asleep("Pimax") is False                         # the software started again: awake
+    monkeypatch.setattr(headset, "MAX_LOG_BYTES", 40)               # only the end of a very long log is read:
+    new.write_text(LOG.splitlines()[2] + "\n" + "[26-11-20 16:20:00.000][1][info] quiet\n")
+    assert headset.asleep("Pimax") is None                          # no guess from it
     monkeypatch.setattr(headset, "_service_running", lambda: False)
     assert headset.asleep("Pimax") is None
     monkeypatch.undo()
@@ -103,7 +106,7 @@ def test_a_setup_lost_twice_is_left_out_but_a_test_with_nothing_measured_stops(b
 def test_a_moment_at_the_edge_of_a_scene_does_not_count(b, monkeypatch):
     monkeypatch.setattr(headset, "read_events", lambda runtime: [(0, False), (1024, True), (1025, False)])
     assert "headset_slept" not in b.measure(None) and b.runs == 1
-    monkeypatch.setattr(headset, "read_events", lambda runtime: [(0, False), (1026, True), (1039, False)])
+    monkeypatch.setattr(headset, "read_events", lambda runtime: [(0, False), (2026, True), (2039, False)])
     assert "headset_slept" not in b.measure(None) and b.runs == 2    # asleep only between two scenes
     monkeypatch.setattr(headset, "read_events", lambda runtime: None)
     assert "headset_slept" not in b.measure(None) and b.runs == 3    # a headset that can't tell

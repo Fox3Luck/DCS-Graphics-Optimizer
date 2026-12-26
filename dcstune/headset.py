@@ -30,12 +30,13 @@ def _when(line: str) -> float | None:
         return None
 
 
-def standby_events(text: str) -> list[tuple[float, bool]]:
+def standby_events(text: str, whole: bool = True) -> list[tuple[float, bool]]:
     """[(time, asleep)] in the order Pimax's log has them. The log starts anew with the headset software,
-    and the headset is awake then."""
+    and the headset is awake then. whole=False: only the end of the log was read, so its first line says
+    nothing about the headset."""
     out: list[tuple[float, bool]] = []
     for line in text.splitlines():
-        if not out:
+        if whole and not out:
             t = _when(line)
             if t is not None:
                 out.append((t, False))
@@ -85,8 +86,9 @@ def read_events(runtime: str | None) -> list[tuple[float, bool]] | None:
         if path is None:
             return None
         with open(path, "rb") as f:
-            f.seek(max(0, path.stat().st_size - MAX_LOG_BYTES))
-            return standby_events(f.read().decode("utf-8", errors="replace")) or None
+            skipped = max(0, path.stat().st_size - MAX_LOG_BYTES)
+            f.seek(skipped)
+            return standby_events(f.read().decode("utf-8", errors="replace"), whole=not skipped) or None
     except OSError:
         return None
 
