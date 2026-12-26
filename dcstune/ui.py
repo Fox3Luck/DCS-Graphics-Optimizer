@@ -16,6 +16,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .sounds import chime
+
 PAGE = Path(__file__).parent / "ui.html"
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
 
@@ -63,7 +65,7 @@ class Engine:
         self._use_prefs()
         if getattr(self, "vr_in_headset", False):
             return ("The test will run in your headset. Connect it and open its software before you start, "
-                    "and wear it or keep it awake during the test. This is still being tested with VR "
+                    "and keep it on your head during the test: a headset that goes to sleep slows DCS down. This is still being tested with VR "
                     "volunteers; please tell us how it goes.")
         return "The test will run on the monitor, and your VR settings are left alone."
 
@@ -135,6 +137,7 @@ class Engine:
         with Bench(self.profile, exe, log=log, vr=in_headset, vram_total_mb=gpu.get("vram_mb") or 0, scene=scene,
                    busy=busy, **({"close_pimax": True} if getattr(self, "close_pimax", False) else {})) as b:
             b.fps_cap = cap
+            b.headset_runtime = st["runtime"] if in_headset else None
             raw = b.soak()
         out = heat.summarize(raw["laps"], raw["samples"], cap)
         out["created"] = time.strftime("%Y-%m-%d %H:%M")
@@ -400,6 +403,7 @@ class Engine:
                    busy=busy, **({"cockpit": True} if cockpit else {}),
                    **({"close_pimax": True} if getattr(self, "close_pimax", False) else {})) as b:
             b.fps_cap = cap
+            b.headset_runtime = st["runtime"] if st else None
             cap_used = min(cap, st["hz"]) if st and st.get("hz") else cap
             out = optimize.run(mdl, flat, vendor, goal,
                                gpu.get("vram_mb") or 0, b.measure, full=full, log=log,
@@ -638,17 +642,6 @@ def _slim(summary: dict) -> dict:
         "scenes": [{k: s.get(k) for k in ("name", "avg_fps", "p1_low_fps", "stutters", "shot", "gpu_busy", "cpu_speed_pct")}
                    for s in (summary.get("raw") or summary).get("scenes", [])]}
 
-
-
-def chime(event: str) -> None:
-    """A Windows sound when a test starts and when it ends (VR beta feedback, #30: with the
-    headset on, the player cannot see the window). Silent where there is no sound."""
-    try:
-        import winsound
-        winsound.MessageBeep({"start": winsound.MB_OK, "done": winsound.MB_ICONASTERISK,
-                              "failed": winsound.MB_ICONHAND}[event])
-    except Exception:
-        pass
 
 class App:
     """Holds the single background job (optimize) and its progress log."""

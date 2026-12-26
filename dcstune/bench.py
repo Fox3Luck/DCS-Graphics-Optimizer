@@ -16,8 +16,9 @@ import threading
 import time
 from pathlib import Path, PureWindowsPath
 
-from . import winproc
+from . import headset, winproc
 from .optionslua import SettingsUncertain, TrialSession
+from .sounds import chime
 from .sysinfo import NO_WINDOW
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -594,6 +595,13 @@ def other_vram_high(other_mb: float, total_mb: float = 0, vr: bool = False) -> b
     return other_mb > max(OTHER_VRAM_MB, OTHER_VRAM_SHARE * (total_mb or 0)) + (VR_SOFTWARE_VRAM_MB if vr else 0)
 
 
+# A headset nobody wears goes to sleep, and DCS then runs at a slow fixed rate (#62, see headset.py).
+WAKE_WAIT_SEC = 300      # how long a DCS start waits for the player to wake the headset
+WAKE_BEEP_SEC = 10
+SLEPT_SEC = 2            # asleep this long while a scene was timed: the run does not count
+HEADSET_SLEPT = ("The headset went to sleep during the test, and DCS then runs at a slow fixed rate, so the "
+                 "numbers would be wrong. Put the headset on, keep it on until the test is finished, and try again.")
+
 VR_STARTED = "OpenXR: Creating swapchain for view"      # DCS writes this once the headset accepted a picture
 VR_FAILED = ("OpenXR failure", "OpenXR exception")
 
@@ -729,6 +737,8 @@ def free_port() -> int:
 
 
 class Bench:
+    _wake_timed_out = False       # the last DCS start gave up waiting for the headset to wake (#62)
+
     def __init__(self, profile: dict, exe: Path, scene_sec: int = 25, settle_sec: int = 20,
                  timeout: int = 600, log=print, vr: bool = False, vram_total_mb: float = 0, scene=None,
                  busy: bool = False, close_pimax: bool = False, cockpit: bool = False):
@@ -957,12 +967,65 @@ class Bench:
         """Shorter scenes, for runs where only the average frame rate is needed."""
         return self.measure(changes, short=True)
 
+    def _wait_awake(self) -> None:
+        """Before a DCS start in the headset: when the headset is asleep, ask the player to wake it, with a
+        sound, and wait (#62). A headset that can't tell never waits. After WAKE_WAIT_SEC the run starts
+        anyway: the log is read again afterwards and decides whether the run counts."""
+        self._wake_timed_out = False
+        if not self.vr:
+            return
+        chime("wake")                                  # each start: a player in the headset hears that one is coming
+        runtime = getattr(self, "headset_runtime", None)
+        if not headset.asleep(runtime):
+            return
+        self.log("  Your headset is asleep. Put it on (or move it) so it wakes up; the test waits for it. "
+                 "Keep it on until the test is finished.")
+        until, beep = time.time() + WAKE_WAIT_SEC, time.time() + WAKE_BEEP_SEC
+        while headset.asleep(runtime):
+            if getattr(self, "_stopped", False):
+                return                                 # the program is closing; the start below refuses
+            if time.time() >= until:
+                self._wake_timed_out = True
+                return
+            if time.time() >= beep:
+                beep = time.time() + WAKE_BEEP_SEC
+                chime("wake")
+            time.sleep(2)
+        self.log("  The headset is awake; carrying on.")
+
+    def _slept(self, scenes: list[dict]) -> bool:
+        """Was the headset asleep while any of these scenes was timed? DCS then runs at a slow fixed rate
+        that says nothing about the PC."""
+        if not self.vr:
+            return False
+        windows = [(sc["w0"], sc["w1"]) for sc in scenes if sc.get("w0") and sc.get("w1")]
+        events = headset.read_events(getattr(self, "headset_runtime", None)) if windows else None
+        # The times are whole seconds, so a moment at the edge of a scene does not count.
+        return bool(events) and any(headset.asleep_seconds(events, w0, w1) >= SLEPT_SEC for w0, w1 in windows)
+
     def measure(self, changes: dict | None, short: bool = False) -> dict:
+        """One DCS run. A run the headset slept through is flown once more; when that one is lost too, a full
+        run comes back marked headset_slept (the search leaves it out), unless nothing has been measured yet
+        or a short run was asked for, whose numbers are used as they are."""
+        s = self._measure_once(changes, short)
+        if s.get("headset_slept") and not self._wake_timed_out:
+            self.log("  The headset went to sleep during that run, so it wasn't a real measurement. Measuring again...")
+            s = self._measure_once(changes, short)
+        if s.get("headset_slept"):
+            if short or self._wake_timed_out or not getattr(self, "_seen_awake", False):
+                raise BenchError(HEADSET_SLEPT)
+            self.log("  The headset went to sleep again. Leaving this setup out.")
+        else:
+            self._seen_awake = True
+        return s
+
+    def _measure_once(self, changes: dict | None, short: bool) -> dict:
         from .optimize import summarize
         self.runs += 1
         tag = f"{self.session_id}r{self.runs:02d}"
         raw, gpu, seconds = self._launch(changes, {"tag": tag}, short, self.timeout)
         result = parse_result(raw)
+        slept = self._slept(result["scenes"])
         for sc in result["scenes"]:
             w0, w1 = sc.pop("w0", None), sc.pop("w1", None)
             if w0 and w1:
@@ -977,6 +1040,8 @@ class Bench:
         self.log(f"  {tag}: avg {s['avg_fps']:.0f} FPS, 1% low {s['p1_low_fps']:.0f} FPS, "
                  f"VRAM {result['vram_peak_mb']} MB, {seconds}s" + scene_detail(result.get("scenes")))
         s["raw"] = result
+        if slept:
+            s["headset_slept"] = True
         return s
 
     def measure_batch(self, changes_list: list[dict | None]) -> list[dict]:
@@ -1009,6 +1074,8 @@ class Bench:
                                                 "screenshots": screenshots}, short, 330 + 100 * len(trials))
         if not raw.get("ok"):
             raise BenchError("benchmark did not finish: " + (raw.get("reason") or "unknown"))
+        if self._slept([sc for t in raw["trials"] for sc in t["scenes"]]):
+            raise BenchError(HEADSET_SLEPT)
         out = []
         for t, src in zip(raw["trials"], trials):
             scenes = [dict(frame_stats([float(x) for x in sc["frame_ms"]]), name=sc["name"]) for sc in t["scenes"]]
@@ -1034,6 +1101,8 @@ class Bench:
             self._heat = False
         if not raw.get("ok"):
             raise BenchError("benchmark did not finish: " + (raw.get("reason") or "unknown"))
+        if self._slept([sc for t in raw["trials"][1:] for sc in t["scenes"]]):
+            raise BenchError(HEADSET_SLEPT)
         out = []
         for t in raw["trials"][1:]:
             stats = [frame_stats([float(x) for x in sc["frame_ms"]]) for sc in t["scenes"]]
@@ -1208,6 +1277,7 @@ class Bench:
         # cap are lifted for every run (including the baseline) so numbers compare.
         trial = {"graphics.sync": False, "graphics.maxFPS": int(getattr(self, "fps_cap", 0) or UNCAPPED_FPS)}
         trial.update(changes or {})
+        self._wait_awake()             # before the trial settings are written: the wait can take minutes
         if getattr(self, "_stopped", False):        # the program is closing (stop_open_tests)
             raise BenchError("The test was stopped.")
         self.session.write_trial(trial)

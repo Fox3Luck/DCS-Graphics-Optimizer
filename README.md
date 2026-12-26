@@ -93,6 +93,12 @@ Pimax Play restarts it between runs). Pimax Play and the headset keep running; t
 Pimax Home starting at all, switch it off in Pimax Play's settings. For any headset, close programs that hold
 video memory (browsers, Discord, overlays) too.
 
+**Keep the headset on your head during a headset test.** A headset that nobody wears goes to sleep, and DCS
+then runs at a slow fixed rate that says nothing about your PC. You hear a sound before each DCS start. On
+Pimax headsets the tool can tell when the headset sleeps: it waits for you to wake it, and measures a run again
+when the headset slept through part of it. Other headsets don't report this, so there the tool can only
+recognize a run that was held to one slow rate from start to finish.
+
 **The heat check (optional).** The *Heat check* button flies the same scenes six times in a row
 with your current settings, about 15 minutes, and tells you whether the frame rate falls as the
 PC warms up. It changes nothing and recommends nothing. Every lap shows the same thing, so a

@@ -263,10 +263,14 @@ def _run(mdl: M.Model, current: dict, vendor: str, target_fps: float, vram_total
 
         def measure(changes):
             r = plain_measure(changes)
+            if r.get("headset_slept"):          # already measured twice (bench.measure)
+                return dict(r, held_back=True)
             if held_back(r):
                 log(f"  The headset held DCS to a fixed {r['avg_fps']:.0f} FPS in every scene (it does that when "
                     "DCS loses the headset's focus), so that wasn't a real measurement. Measuring again...")
                 r = plain_measure(changes)
+                if r.get("headset_slept"):
+                    return dict(r, held_back=True)
                 if held_back(r):
                     log("  Same again. Leaving this setup out. If this keeps happening, close other VR programs "
                         "and overlays and keep the headset awake.")

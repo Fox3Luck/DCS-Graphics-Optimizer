@@ -50,6 +50,11 @@ in the hook apply at the next mission start without restarting DCS. **Not yet ve
   - `enable_foveated_rendering: 1`, `gpu_upscaling_sharpness: 0.2`, `ipd: 0.058`
 - No OpenXR API layers are installed (no OpenXR Toolkit, no mbucchia Quad-Views-Foveated).
 - Refresh rate is **not** in any file found so far; to be read from a real run.
+- `%LOCALAPPDATA%\Pimax\runtime\pvr_srv_log_<start time>.txt` (one per start of the headset software) has
+  `standby mode enter.` and `standby mode leave.` lines, about 3 minutes after the screens go dark. Checked against
+  the test runs of 2026-11-20 (Crystal Light): all 9 runs in standby from start to finish measured exactly 13 FPS,
+  the 2 runs asleep for part of the time measured 29 and 23 FPS, and no run outside standby was held. Screens off alone does not
+  slow DCS. `dcstune/headset.py` reads these lines (#62). DCS itself does not log the OpenXR session state.
 
 ## 3. Pimax official guidance (vendor — trust for Pimax-specific switches)
 
