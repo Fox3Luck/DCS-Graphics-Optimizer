@@ -173,6 +173,11 @@ def frame_stats(frame_ms: list[float]) -> dict:
     }
 
 
+def cockpit_start_higher(used: tuple) -> int:
+    """How much higher the player's aircraft starts from the first run on, for the (map, aircraft) flown."""
+    return COCKPIT_HIGHER_M if used[1] in COCKPIT_SINKS else 0
+
+
 def parse_result(raw: dict) -> dict:
     if not raw.get("ok"):
         reason = raw.get("reason") or "unknown"
@@ -848,7 +853,7 @@ class Bench:
             self._cockpit_time_added = True
         self.scene_used = scenes.write_mission(self.scene, self.mission_dst, self.busy)
         self._base_mission = self.mission_dst.read_bytes() if self.cockpit else None
-        self._cockpit_higher = COCKPIT_HIGHER_M if self.scene_used[1] in COCKPIT_SINKS else 0
+        self._cockpit_higher = cockpit_start_higher(self.scene_used)
         self._cockpit_flew = False
         return self
 
@@ -1311,6 +1316,15 @@ class Bench:
         except OSError:
             pass
 
+    def _write_cockpit_mission(self, short: bool) -> None:
+        """The computer's low-pass aircraft appears when the cockpit scene ends; a short run has a
+        shorter scene, so the mission is written for each DCS start. Nothing to do without the scene."""
+        if not self.cockpit:
+            return
+        from . import scenes
+        lead, secs = (SHORT_LEAD_SEC, SHORT_SCENE_SEC) if short else (4, self.scene_sec)
+        self.mission_dst.write_bytes(scenes.cockpit_mission(self._base_mission, lead + secs, self._cockpit_higher))
+
     def _launch(self, changes, directive_extra: dict, short: bool, timeout: int):
         # Trials never change resolution, monitor layout or VR; vsync and the frame
         # cap are lifted for every run (including the baseline) so numbers compare.
@@ -1322,12 +1336,7 @@ class Bench:
         self.session.write_trial(trial)
         self.result.unlink(missing_ok=True)
 
-        if self.cockpit:
-            # The computer's low-pass aircraft appears when the cockpit scene ends; a short run has a
-            # shorter scene, so the mission is written for this start.
-            from . import scenes
-            lead, secs = (SHORT_LEAD_SEC, SHORT_SCENE_SEC) if short else (4, self.scene_sec)
-            self.mission_dst.write_bytes(scenes.cockpit_mission(self._base_mission, lead + secs, self._cockpit_higher))
+        self._write_cockpit_mission(short)
 
         def directive() -> str:
             # New for every DCS start: a fresh hook with its own key, a short validity, and the

@@ -137,3 +137,25 @@ def test_a_scene_left_out_is_told_and_the_numbers_are_kept_as_a_test_without_it(
     # the scorecard finds these measurements again right away
     assert rate.load_calibration(eng.profile, eng.info, eng._flat())
     assert eng.scorecard()["settings"]["basis"].startswith("measured")
+
+
+def test_the_f15c_starts_higher_from_the_first_run_and_others_do_not(tmp_path):
+    for pick, more in ((("caucasus", "F-15C"), 600), (("caucasus", "FA-18C_hornet"), 0), (None, 0)):
+        if pick and not scenes.valid(pick):
+            pytest.skip("no mission pack in this copy")
+        assert bench.cockpit_start_higher(scenes.write_mission(pick, tmp_path / "m.miz")) == more
+
+
+def test_after_the_scene_is_dropped_no_start_puts_the_player_back(tmp_path):
+    b = bench.Bench.__new__(bench.Bench)
+    b.mission_dst, b.scene_sec, b.runs, b.log = tmp_path / "m.miz", 25, 1, lambda m: None
+    b._base_mission = scenes.MISSION_SRC.read_bytes()
+    b.cockpit, b._cockpit_higher, b._cockpit_flew = True, 0, False
+    b._write_cockpit_mission(False)
+    assert "350" in _alts(_text(b.mission_dst.read_bytes())) and "950" not in _alts(_text(b.mission_dst.read_bytes()))
+    assert b._cockpit_again(LOST)
+    b._write_cockpit_mission(False)
+    assert "950" in _alts(_text(b.mission_dst.read_bytes()))
+    assert b._cockpit_again(LOST)
+    b._write_cockpit_mission(True)
+    assert '"Player"' not in _text(b.mission_dst.read_bytes())
