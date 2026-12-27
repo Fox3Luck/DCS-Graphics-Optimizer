@@ -331,6 +331,10 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
     if rep.get("pimax_home_closed"):
         h.append('<p class="note">Pimax Home (Pimax&rsquo;s 3D lobby) was closed for this test, as you asked. '
                  'Pimax Play starts it again later; switch it off in Pimax Play&rsquo;s settings if you don&rsquo;t use it.</p>')
+    if rep.get("cockpit_left_out"):
+        h.append('<p class="note">The cockpit scene was left out: the test aircraft could not fly it by itself. The other '
+                 'scenes were measured as usual, and the cockpit scene is now switched off. To use it, pick another '
+                 'aircraft, such as the F/A-18C, and switch it on again.</p>')
     if rep.get("vram_headset_mb"):
         h.append(f'<p class="note err">Your headset software was holding {rep["vram_headset_mb"] / 1024:.1f} GB of video memory '
                  'before DCS started (usually its home screen). DCS ran short of memory, so these numbers are too low. '

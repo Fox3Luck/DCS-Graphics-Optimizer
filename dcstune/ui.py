@@ -415,6 +415,7 @@ class Engine:
             launches, other_vram = b.runs, b.other_vram_mb
             headset_vram = getattr(b, "headset_vram_mb", 0.0)
             pimax_closed = getattr(b, "pimax_closed", False)
+            cockpit_left_out = cockpit and not getattr(b, "cockpit", True)
             for res in (out["before"], (out["recommended"] or {}).get("result") or {}):
                 b.keep_shots.update(s["shot"] for s in (res.get("raw") or {}).get("scenes", []) if s.get("shot"))
         target = out["target_fps"]
@@ -427,6 +428,14 @@ class Engine:
             except OSError:
                 pass
             machine = rate.rate_machine(self.info)
+        if cockpit_left_out:       # this aircraft can't fly it (#79): these numbers belong to a test without it
+            cockpit = False
+            self.info["bench_cockpit"] = False
+            try:
+                from . import prefs
+                prefs.set_pref(self.profile, "bench_cockpit", False)
+            except OSError:
+                pass
         rate.save_calibration(self.profile, self.info, flat, out["learned"],
                               [(flat, out["before"])] + [(dict(flat, **h["changes"]), h["result"]) for h in out["history"]])
         base_ms = 1000.0 / out["before"]["avg_fps"]
@@ -458,6 +467,8 @@ class Engine:
             report["vram_headset_mb"] = round(headset_vram)
         if pimax_closed:
             report["pimax_home_closed"] = True
+        if cockpit_left_out:
+            report["cockpit_left_out"] = True
         if opti:
             report["optiscaler"] = True
             report["optiscaler_dlss"] = vendor != sysinfo.gpu_vendor(self.info)

@@ -126,11 +126,13 @@ def cockpit_ok(pick, profile_path=None) -> bool:
     return True
 
 
-def cockpit_mission(miz: bytes, delay: int = 0) -> bytes:
+def cockpit_mission(miz: bytes, delay: int = 0, higher: int = 0) -> bytes:
     """The same mission with one more aircraft: a copy of the low-pass aircraft that is the player's
     (#71), so single player starts in its cockpit, in the air, with no click. The computer's own
     low-pass aircraft appears `delay` seconds later (the length of the cockpit scene), so the outside
     scenes that follow are flown and filmed exactly as in a test without the cockpit scene.
+    The player's copy starts, and has its route, `higher` meters above the low pass: some aircraft
+    sink when nobody flies them and need the room (#79).
     Raises ValueError when the mission is not built the way the test missions are."""
     import re
     src = zipfile.ZipFile(io.BytesIO(miz))
@@ -167,6 +169,8 @@ def cockpit_mission(miz: bytes, delay: int = 0) -> bytes:
     mine = re.sub(r'\["skill"\]="[^"]*"', '["skill"]="Player"', mine)
     mine = mine.replace(f'["name"]="{CITY_UNIT}",', f'["name"]="{COCKPIT_UNIT}",').replace(
         f'["name"]="{CITY_GROUP}",', f'["name"]="{COCKPIT_GROUP}",').split("\n")
+    if higher:
+        mine = [re.sub(r'^(\t+\["alt"\]=)(-?\d+(?:\.\d+)?),$', lambda m: f"{m[1]}{float(m[2]) + int(higher):g},", l) for l in mine]
     mine[0], mine[-1] = f"{tabs}[{max(siblings) + 1}]=", tabs + "}"        # appended as the last entry of the list
     later = joined.replace('["start_time"]=0,', f'["start_time"]={max(0, int(delay))},').split("\n")
     lines[first:last + 1] = later

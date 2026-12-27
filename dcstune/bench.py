@@ -40,6 +40,14 @@ BUSY_SCENE = {"name": "busy", "unit": "TUNE-BUSY-1", "back": 60, "up": 22}
 # aircraft has flown hands-off for the shortest time; the computer's own low-pass aircraft appears when
 # this scene ends, so the scenes after it are the same as in a test without it.
 COCKPIT_SCENE = {"name": "cockpit", "unit": "TUNE-COCKPIT-1", "cockpit": True}
+# Nobody flies the player's aircraft in that scene, and not every aircraft holds its height: the F-15C
+# sank about 11 m/s from 350 m and was in the sea before the scene ended (#79). It gets this many meters
+# more; any other aircraft that comes down gets them on a second try, and when that does not help
+# either, the test goes on without the scene instead of stopping.
+COCKPIT_HIGHER_M = 600
+COCKPIT_SINKS = {"F-15C"}
+COCKPIT_LOST = "did not stay in the air"               # the hook's own words (hook/dcstune_bench.lua)
+COCKPIT_NOT_IN = "could not get into the cockpit"
 BATCH_SETTLE_SEC = 10     # wait before timing in every measured no-restart trial
 QUICK_EXIT_SEC = 45       # DCS gone this fast without a result = it never really started
 EXIT_GRACE_SEC = 45       # result written: how long DCS gets to close itself before the tool closes it
@@ -167,7 +175,10 @@ def frame_stats(frame_ms: list[float]) -> dict:
 
 def parse_result(raw: dict) -> dict:
     if not raw.get("ok"):
-        raise BenchError("benchmark did not finish: " + (raw.get("reason") or "unknown"))
+        reason = raw.get("reason") or "unknown"
+        if COCKPIT_LOST in reason:             # in the middle of a test: earlier runs did fly the scene
+            reason += ". Switch off \"Also test from the cockpit\", or pick another aircraft, and test again"
+        raise BenchError("benchmark did not finish: " + reason)
     scenes = []
     for s in raw["scenes"]:
         stats = frame_stats([float(x) for x in s["frame_ms"]])
@@ -837,6 +848,8 @@ class Bench:
             self._cockpit_time_added = True
         self.scene_used = scenes.write_mission(self.scene, self.mission_dst, self.busy)
         self._base_mission = self.mission_dst.read_bytes() if self.cockpit else None
+        self._cockpit_higher = COCKPIT_HIGHER_M if self.scene_used[1] in COCKPIT_SINKS else 0
+        self._cockpit_flew = False
         return self
 
     def scene_list(self) -> list[dict]:
@@ -1019,12 +1032,38 @@ class Bench:
             self._seen_awake = True
         return s
 
+    def _cockpit_again(self, raw: dict) -> bool:
+        """The run ended because of the cockpit scene: change the scene and say whether to fly the run again.
+        First the aircraft starts higher; when it comes down again, or the player cannot get into it, the
+        test goes on without the scene. Only before anything was measured: every run of a test has to
+        fly the same scenes, or their numbers would not compare."""
+        reason = str(raw.get("reason") or "")
+        lost = COCKPIT_LOST in reason
+        if raw.get("ok") or not getattr(self, "cockpit", False) or self._cockpit_flew \
+                or not (lost or COCKPIT_NOT_IN in reason):
+            return False
+        if lost and not self._cockpit_higher:
+            self._cockpit_higher = COCKPIT_HIGHER_M
+            self.log("  The aircraft came down before the cockpit scene was over. Trying again from higher up...")
+            return True
+        self.cockpit = False
+        self.mission_dst.write_bytes(self._base_mission)
+        self.log("  " + ("The aircraft came down before the cockpit scene was over" if lost else
+                         "DCS did not put you in the cockpit of the test aircraft")
+                 + ". Going on without the cockpit scene; the other scenes are measured as usual.")
+        return True
+
     def _measure_once(self, changes: dict | None, short: bool) -> dict:
         from .optimize import summarize
         self.runs += 1
         tag = f"{self.session_id}r{self.runs:02d}"
         raw, gpu, seconds = self._launch(changes, {"tag": tag}, short, self.timeout)
+        while self._cockpit_again(raw):
+            self.runs += 1
+            tag = f"{self.session_id}r{self.runs:02d}"
+            raw, gpu, seconds = self._launch(changes, {"tag": tag}, short, self.timeout)
         result = parse_result(raw)
+        self._cockpit_flew = getattr(self, "cockpit", False)
         slept = self._slept(result["scenes"])
         for sc in result["scenes"]:
             w0, w1 = sc.pop("w0", None), sc.pop("w1", None)
@@ -1288,7 +1327,7 @@ class Bench:
             # shorter scene, so the mission is written for this start.
             from . import scenes
             lead, secs = (SHORT_LEAD_SEC, SHORT_SCENE_SEC) if short else (4, self.scene_sec)
-            self.mission_dst.write_bytes(scenes.cockpit_mission(self._base_mission, lead + secs))
+            self.mission_dst.write_bytes(scenes.cockpit_mission(self._base_mission, lead + secs, self._cockpit_higher))
 
         def directive() -> str:
             # New for every DCS start: a fresh hook with its own key, a short validity, and the
