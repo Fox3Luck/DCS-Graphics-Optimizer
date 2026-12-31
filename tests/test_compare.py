@@ -122,6 +122,9 @@ def test_report_text_limit_missing_run_and_escaping():
     h = "".join(report._compared(rep, lambda n: n))
     assert "yours now" in h and "at least 120" in h and "limit of 120 FPS" in h and "Not measured" in h
     assert "<b>" not in h and h.count("<figure>") == 2
+    assert "are chance" in h                 # seen in the real test: Balanced 99, Quality 109, both at the limit
+    rep["compared"][1]["avg_fps"] = 100
+    assert "are chance" not in "".join(report._compared(rep, lambda n: n))
     assert report._compared({}, lambda n: n) == []
 
 

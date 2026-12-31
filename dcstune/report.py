@@ -299,7 +299,8 @@ def _compared(rep: dict, img) -> list[str]:
     h.append("</table></div>")
     if limited:
         h.append(f'<p class="meta">&ldquo;At least&rdquo;: that run reached the test&rsquo;s limit of {cap:.0f} FPS, '
-                 'so the real difference can be larger.</p>')
+                 'so it could go faster without the limit. When two choices both reach it, small differences between '
+                 'them, also in the worst moments, are chance and don&rsquo;t say which one is faster.</p>')
     scenes = list(dict.fromkeys(n for r in rows for n in (r.get("shots") or {})))
     for scene in scenes:
         label = SCENE_LABELS.get(scene, str(scene))
