@@ -121,6 +121,12 @@ def _bootloader_var(name: str) -> bool:
     return n.startswith("_MEIPASS") or n.startswith("_PYI")       # _MEIPASS2, _PYI_APPLICATION_HOME_DIR, ...
 
 
+def _lua_var(name: str) -> bool:
+    """LUA_PATH / LUA_CPATH (and versions like LUA_PATH_5_1), set by a LuaJIT or LuaRocks install. DCS's own
+    Lua follows them, looks for its files in the wrong folder and crashes at startup (#58)."""
+    return name.upper().startswith(("LUA_PATH", "LUA_CPATH"))
+
+
 def _inside(entry: str, folder: str) -> bool:
     norm = lambda p: os.path.normcase(os.path.normpath(p.strip().strip('"')))
     e, f = norm(entry), norm(folder)
@@ -129,9 +135,10 @@ def _inside(entry: str, folder: str) -> bool:
 
 def clean_env(base=None) -> dict:
     """A copy of the environment (or of `base`) for a program started from the packaged app: the
-    bootloader's _MEIPASS*/_PYI* variables removed and the _MEI folder taken out of PATH."""
+    bootloader's _MEIPASS*/_PYI* variables and any Lua search path removed, and the _MEI folder taken out
+    of PATH."""
     base = os.environ if base is None else base
-    env = {k: v for k, v in base.items() if not _bootloader_var(k)}
+    env = {k: v for k, v in base.items() if not (_bootloader_var(k) or _lua_var(k))}
     bundle = _bundle_dir()
     if bundle:
         for key in [k for k in env if k.upper() == "PATH"]:
@@ -158,9 +165,12 @@ def clean_dll_search():
 
 def popen(args, **kw) -> subprocess.Popen:
     """subprocess.Popen for any program the optimizer starts (DCS above all)."""
+    base = os.environ if kw.get("env") is None else kw["env"]
     if not _bundle_dir():
+        if any(_lua_var(k) for k in base):
+            kw["env"] = clean_env(base)
         return subprocess.Popen(args, **kw)
-    kw["env"] = clean_env(kw.get("env"))
+    kw["env"] = clean_env(base)
     with clean_dll_search():
         return subprocess.Popen(args, **kw)
 

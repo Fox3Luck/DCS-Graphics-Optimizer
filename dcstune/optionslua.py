@@ -143,11 +143,23 @@ class Options:
         self._lines.insert(pos, f'\t\t["{key}"] = {text},{eol}')
         self._scan()
 
+    def remove(self, section: str, key: str) -> None:
+        """Take a single setting out again (one the tool added)."""
+        i = self._index.get(section, {}).get(key)
+        if i is not None:
+            del self._lines[i]
+            self._scan()
+
     def update(self, changes: dict) -> None:
         """changes: {"graphics.shadows": 3, "VR.pixel_density": 1.2}"""
         for dotted, value in changes.items():
             section, key = dotted.split(".", 1)
             self.set(section, key, value)
+
+    def closed(self) -> bool:
+        """Does the file end where a complete options.lua ends? (A section cut short never closes.)"""
+        text = "".join(self._lines).rstrip()
+        return set(self._index) == set(self._bounds) and text.endswith("}")
 
     def dumps(self) -> bytes:
         return "".join(self._lines).encode("utf-8", errors="surrogateescape")
@@ -264,31 +276,56 @@ class TrialSession:
         return False
 
 
-def _player_edits(current: bytes, original: bytes, tried: dict) -> list[str]:
-    """Graphics/VR settings in the current file that are neither the player's original
-    value nor any value the tool tried: the player changed them in DCS after the test."""
-    def flat(data):
-        o = Options(data.decode("utf-8", errors="surrogateescape"))
-        return {f"{sec}.{k}": v for sec in ("graphics", "VR") for k, v in o.section(sec).items()}
-
-    def norm(v):                # 1 and 1.0 (and "1" from a file) are the same value the test tried
-        if isinstance(v, bool):
-            return v
-        if isinstance(v, (int, float)):
-            return float(v)
-        if isinstance(v, str):
-            try:
-                return float(v)
-            except ValueError:
-                return v
+def _norm(v):
+    """1 and 1.0 (and "1" from a file) are the same value the test tried."""
+    if isinstance(v, bool):
         return v
     try:
-        cur, orig = flat(current), flat(original)
-        tried_n = {k: {json.dumps(norm(json.loads(x))) for x in vals} for k, vals in (tried or {}).items()}
-    except Exception:           # unreadable file: treat as not edited, restore as before
-        return []
-    return sorted(k for k, v in cur.items()
-                  if k in orig and norm(v) != norm(orig[k]) and json.dumps(norm(v)) not in tried_n.get(k, set()))
+        return float(v)
+    except (TypeError, ValueError):
+        return v
+
+
+def _without_test_values(current: bytes, original: bytes, tried: dict) -> bytes | None:
+    """The current file with only the test's own values taken out again: a setting that still holds a value
+    the test tried goes back to the original. Everything else stays as it is now, in every section, because
+    the player or DCS may have changed it since (#58: an old record brought back a months-old file). None
+    when the current file is not a complete options.lua."""
+    try:
+        cur = Options(current.decode("utf-8", errors="surrogateescape"))
+        orig = Options(original.decode("utf-8", errors="surrogateescape"))
+    except ValueError:
+        return None
+    if not {"graphics", "VR"} & set(cur.sections()) or not cur.closed():
+        return None                         # cut short, for example by a power loss while DCS was saving
+    for dotted, vals in (tried or {}).items():
+        sec, key = dotted.split(".", 1)
+        if key not in cur.section(sec):
+            continue
+        now, was = _norm(cur.get(sec, key)), orig.section(sec).get(key)
+        if json.dumps(now) not in {json.dumps(_norm(json.loads(x))) for x in vals}:
+            continue                        # the player's own choice
+        if was is None:
+            cur.remove(sec, key)
+        elif now != _norm(was):
+            cur.set(sec, key, was)
+    return cur.dumps()
+
+
+def _same_settings(a: bytes, b: bytes) -> bool:
+    lines = lambda d: [x.strip() for x in d.splitlines() if x.strip()]
+    return lines(a) == lines(b)
+
+
+def _keep_copy(path: Path, data: bytes, prefix: str = BACKUP_PREFIX) -> Path:
+    """Save `data` beside options.lua under a new, dated name."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dst, n = path.with_name(prefix + stamp), 1
+    while dst.exists():
+        dst = path.with_name(f"{prefix}{stamp}-{n}")
+        n += 1
+    atomic_write(dst, data)
+    return dst
 
 
 def _set_aside(journal: Path, why: str) -> None:
@@ -302,9 +339,9 @@ def _set_aside(journal: Path, why: str) -> None:
 def recover(options_path, keep_player_edits: bool = False) -> str | bool:
     """Close a trial session that was left open (the tool or the PC stopped mid-test).
 
-    Normally the original options.lua is put back ("restored"). With keep_player_edits, if the player has
-    changed settings in DCS since then, the original comes back with just those changes on top, and the file
-    as it was is kept as an Undo backup ("kept"). When the saved original is gone or the journal cannot be
+    Normally the original options.lua is put back ("restored"). With keep_player_edits, if anything else in
+    the file has changed since then, the current file stays and only the test's own values are taken out of
+    it; the file as it was found is kept as an Undo backup ("kept"). When the saved original is gone or the journal cannot be
     trusted, nothing is changed and the journal is set aside ("missing" / "suspect"). False: nothing to
     recover. It never raises for a bad journal, so the program always opens (1.0 review)."""
     path = Path(options_path)
@@ -345,25 +382,17 @@ def _restore(path: Path, journal: Path, info: dict, keep_player_edits: bool) -> 
         return "suspect"
     outcome = "restored"
     current = path.read_bytes() if path.exists() else b""
-    edits = _player_edits(current, data, info.get("tried", {})) if keep_player_edits and current else []
-    if edits:
-        # Keep only what the player changed; every other setting goes back to the original, so values the
-        # test tried never become the new normal (1.0 review).
-        keep_as = path.with_name(BACKUP_PREFIX + time.strftime("%Y%m%d-%H%M%S"))
-        n = 1
-        while keep_as.exists():
-            keep_as = path.with_name(f"{BACKUP_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{n}")
-            n += 1
-        atomic_write(keep_as, data)
-        merged = Options(data.decode("utf-8", errors="surrogateescape"))
-        cur = Options(current.decode("utf-8", errors="surrogateescape"))
-        for dotted in edits:
-            sec, key = dotted.split(".", 1)
-            merged.set(sec, key, cur.get(sec, key))
-        atomic_write(path, merged.dumps())
-        outcome = "kept"
-    else:
-        atomic_write(path, data)
+    if keep_player_edits and current.strip():
+        cleaned = _without_test_values(current, data, info.get("tried", {}))
+        if cleaned is None:
+            _keep_copy(path, current, "options.lua.dcstune-damaged-")      # not an Undo step, but never lost
+        elif not _same_settings(cleaned, data):
+            # The file changed since the test in some other way: keep it, with only the test's values taken
+            # out. Both files are saved first: this one as the Undo step, the older one for the record (#58).
+            _keep_copy(path, current)
+            _keep_copy(path, data, "options.lua.dcstune-before-test-")
+            data, outcome = cleaned, "kept"
+    atomic_write(path, data)
     saved.unlink(missing_ok=True)
     journal.unlink(missing_ok=True)
     return outcome

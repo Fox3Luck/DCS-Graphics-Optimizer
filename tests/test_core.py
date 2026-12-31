@@ -1144,7 +1144,8 @@ def test_new_test_waits_when_settings_cannot_be_confirmed(tmp_path):
 
 def test_player_edits_compare_numbers_by_value():
     """1 and 1.0 are the same value the test tried; only a real change by the player counts (1.0 re-review)."""
-    from dcstune.optionslua import _player_edits
+    from dcstune.optionslua import _without_test_values
     orig = b'options = {\n\t["graphics"] = {\n\t\t["shadows"] = 4,\n\t\t["clouds"] = 2,\n\t},\n}\n'
     cur = b'options = {\n\t["graphics"] = {\n\t\t["shadows"] = 1.0,\n\t\t["clouds"] = 0,\n\t},\n}\n'
-    assert _player_edits(cur, orig, {"graphics.shadows": ["1"]}) == ["graphics.clouds"]
+    out = _without_test_values(cur, orig, {"graphics.shadows": ["1"]})
+    assert out == cur.replace(b'= 1.0,', b'= 4,')

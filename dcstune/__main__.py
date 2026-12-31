@@ -30,8 +30,8 @@ def _context(args):
         print("An earlier run was interrupted, and the saved copy of your settings is missing or damaged, so "
               "nothing was changed. 'undo' goes back to an earlier backup if your settings look wrong.")
     elif got == "kept":
-        print("An earlier run was interrupted and you have changed DCS settings since; they were kept. "
-              "'undo' goes back to your settings from before that run.")
+        print("An earlier run was interrupted and your DCS settings have changed since. They were kept; only values "
+              "left over from the test were taken out. 'undo' brings the file back exactly as it was.")
     elif got:
         print("Restored your original settings from an interrupted earlier run.")
     from . import bench
