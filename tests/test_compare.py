@@ -131,3 +131,25 @@ def test_the_window_can_switch_it(tmp_path):
     html = (Path(ui.__file__).parent / "ui.html").read_text(encoding="utf-8")
     assert 'id="compare-box"' in html and '"/api/compare"' in html
     assert M.upscale_ladder("nvidia")[0]["name"] == compare.NAMES[0] and len(compare.rungs()) == 3
+
+
+@pytest.mark.parametrize("where", ["run", "shots", "for_report"])
+def test_any_error_in_the_comparison_still_leaves_the_normal_report(tmp_path, monkeypatch, where):
+    # review aebd33dc8f8e: only a failed DCS run was caught, so another error lost the finished test
+    eng = T._engine(tmp_path, monkeypatch, **{"VR.enable": False})
+    eng.set_compare(True)
+
+    def broken(*a, **k):
+        raise KeyError("changes")
+    monkeypatch.setattr(compare, where, broken)
+    rep = eng.optimize(False, lambda m: None)
+    assert not rep.get("compared") and rep["before_result"]["avg_fps"]
+    assert eng._report()["id"] == rep["id"]
+    assert (eng.reports_dir() / rep["dir"] / "report.html").is_file()
+
+
+def test_two_screenshots_use_two_columns():
+    row = lambda n, f: {"name": n, "avg_fps": 60, "p1_low_fps": 50, "shots": {"city": f}}
+    two = "".join(report._compared({"compared": [row("a", "a.jpg"), row("b", "b.jpg")]}, lambda n: n))
+    three = "".join(report._compared({"compared": [row(n, n + ".jpg") for n in "abc"]}, lambda n: n))
+    assert 'class="shots"' in two and 'class="shots three"' in three

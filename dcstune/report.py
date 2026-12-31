@@ -307,7 +307,7 @@ def _compared(rep: dict, img) -> list[str]:
                 f'alt="{e(label)}, {e(r["name"])}"></a><figcaption>{e(label)} &ndash; {e(r["name"])}</figcaption></figure>'
                 for r in rows if (f := (r.get("shots") or {}).get(scene))]
         if figs:
-            h.append(f'<div class="shots three">{"".join(figs)}</div>')
+            h.append(f'<div class="shots{" three" if len(figs) > 2 else ""}">{"".join(figs)}</div>')
     return h
 
 

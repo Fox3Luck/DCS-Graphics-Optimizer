@@ -313,7 +313,10 @@ class Engine:
         report.update(dir=folder.name, shots=shots)
         if out.get("compared"):
             from . import compare
-            report["compared"] = compare.for_report(out["compared"], self._flat_at_test, take)
+            try:
+                report["compared"] = compare.for_report(out["compared"], self._flat_at_test, take)
+            except Exception:      # an extra: it must never cost the player their report
+                report["compared"] = None
         atomic_write(folder / "report.html", R.page(report).encode("utf-8"))
         try:      # what the tool saw and measured, for the player to send back if they choose to
             from . import audit, sysinfo
@@ -449,8 +452,12 @@ class Engine:
             if self.info.get("bench_compare") is True:
                 from . import compare
                 if compare.offered(vendor, bool(st)):
-                    out["compared"] = compare.run(flat, vendor, out, b.measure, log)
-                    b.keep_shots.update(compare.shots(out["compared"]))
+                    try:
+                        out["compared"] = compare.run(flat, vendor, out, b.measure, log)
+                        b.keep_shots.update(compare.shots(out["compared"]))
+                    except Exception as e:      # an extra: the finished test must still reach the player
+                        out.pop("compared", None)
+                        log(f"The comparison stopped ({e}). Your test result is not affected.")
                 else:
                     log("The DLAA and DLSS comparison is left out: it needs a card that can use DLSS, and a test "
                         "on the monitor.")
