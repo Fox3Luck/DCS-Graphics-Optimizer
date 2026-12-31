@@ -35,10 +35,11 @@ CSS = """
 .rep .note.err { border-color:var(--bad); }
 .rep .scroll { overflow-x:auto; }
 .rep .shots { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+.rep .shots.three { grid-template-columns:1fr 1fr 1fr; }
 .rep .shots figure { margin:0; } .rep .shots img { width:100%; border-radius:8px; display:block; border:1px solid var(--line); }
 .rep .shots figcaption { font-size:13px; color:var(--dim); padding-top:4px; }
 .rep ul { margin:0; padding-left:18px; } .rep li { padding:3px 0; }
-@media (max-width:560px) { .rep .shots { grid-template-columns:1fr; } }
+@media (max-width:560px) { .rep .shots, .rep .shots.three { grid-template-columns:1fr; } }
 """
 
 
@@ -274,6 +275,42 @@ def sharpness_note(before: dict, after: dict | None) -> str:
             'changes, but the higher detail settings then cost frame rate that the frame rates in this report do not show.</p>')
 
 
+def _compared(rep: dict, img) -> list[str]:
+    """The optional side-by-side of DLAA, DLSS Quality and DLSS Balanced: numbers first, then a
+    screenshot of the same moment for each."""
+    rows = rep.get("compared") or []
+    if not rows:
+        return []
+    cap = rep.get("fps_cap")
+    h = ['<h3>DLAA and DLSS side by side</h3><p class="meta">Only this choice was changed; all your other settings, '
+         'including sharpness, stayed as they are. Which picture looks better is up to you: open the screenshots '
+         'at full size and look at cockpit text, distant aircraft and fine lines.</p>'
+         '<div class="scroll"><table><tr><th>Choice</th><th>Worst moments (1% low)</th><th>Average frame rate</th></tr>']
+    limited = False
+    for r in rows:
+        name = e(r["name"]) + (" (yours now)" if r.get("yours") else "") + render_text(r)
+        if r.get("avg_fps") is None:
+            h.append(f'<tr><td>{name}</td><td colspan="2" class="dim">Not measured</td></tr>')
+            continue
+        at = _capped(r, cap)
+        limited = limited or at
+        h.append(f'<tr><td>{name}</td><td>{_fps(r.get("p1_low_fps"))}</td>'
+                 f'<td>{"at least " if at else ""}{_fps(r["avg_fps"])}</td></tr>')
+    h.append("</table></div>")
+    if limited:
+        h.append(f'<p class="meta">&ldquo;At least&rdquo;: that run reached the test&rsquo;s limit of {cap:.0f} FPS, '
+                 'so the real difference can be larger.</p>')
+    scenes = list(dict.fromkeys(n for r in rows for n in (r.get("shots") or {})))
+    for scene in scenes:
+        label = SCENE_LABELS.get(scene, str(scene))
+        figs = [f'<figure><a href="{e(img(f))}" target="_blank"><img loading="lazy" src="{e(img(f))}" '
+                f'alt="{e(label)}, {e(r["name"])}"></a><figcaption>{e(label)} &ndash; {e(r["name"])}</figcaption></figure>'
+                for r in rows if (f := (r.get("shots") or {}).get(scene))]
+        if figs:
+            h.append(f'<div class="shots three">{"".join(figs)}</div>')
+    return h
+
+
 def cap_note(rep: dict) -> str:
     """When the player's own settings ran at the test's frame limit in most scenes, say what that
     means for the rest of the report (#66): the per-setting costs could not be timed (a setting
@@ -429,6 +466,8 @@ def fragment(rep: dict, img=lambda name: name, pick: bool = False) -> str:
             txt = "Almost nothing" if abs(pct) < 0.5 else f"About {pct:.1f}%"
             h.append(f'<tr><td>{e(c["label"])}</td><td>{e(c["level"])} instead of {e(c["lowest"])}</td><td>{txt}</td></tr>')
         h.append("</table></div>")
+
+    h.extend(_compared(rep, img))
 
     shots = rep.get("shots") or []
     if shots:

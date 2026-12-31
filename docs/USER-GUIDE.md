@@ -179,6 +179,22 @@ the rate your headset is really set to (for example 72 Hz on a Quest 3); the sco
 in the VR test builds, the test then aim for that. The tool does not change the headset's own
 refresh rate; that stays in the headset's software.
 
+### Comparing DLAA and DLSS side by side (optional)
+
+Tick **Compare DLAA and DLSS side by side** before a test to choose between them by eye.
+When the normal test is done, DCS also runs with DLAA, DLSS Quality and DLSS Balanced.
+Only that choice changes; every other setting stays as you have it, including your
+sharpness. A setup the test already measured is not run again, so this adds up to three
+DCS starts.
+
+The report then shows the frame rate of each and a screenshot of the same moment, next
+to each other. Open the screenshots at full size to compare them. A still picture does
+not show shimmer or ghosting in motion, so try your favorite in a flight too.
+
+The comparison never changes the recommendation. It is offered when DLSS can be used
+(an NVIDIA card, or a profile that already has DLSS or DLAA selected) and the test runs
+on the monitor.
+
 ## The result
 
 After a test the window shows:

@@ -118,6 +118,9 @@
     <p class="hidden" id="cockpit-line" style="margin:4px 0 2px"><label title="Adds a scene to every run: the low pass over the town seen from the pilot's seat of the test aircraft, with its displays and mirrors. Most flying is done from the cockpit, and the cockpit has costs of its own that an outside camera does not show. DCS runs the test as a single-player flight for this; the aircraft flies by itself and you don't touch anything. Each run takes about half a minute longer.">
       <input type="checkbox" id="cockpit-box"> Also test from the cockpit</label>
       <span class="sub" id="cockpit-hint"></span></p>
+    <p class="hidden" id="compare-line" style="margin:4px 0 2px"><label title="After the normal test, DCS also runs with DLAA, DLSS Quality and DLSS Balanced, with your other settings unchanged. The report shows the frame rate and a screenshot of the same moment for each, so you can choose by eye. Your sharpness setting stays as it is. It doesn't change the recommendation.">
+      <input type="checkbox" id="compare-box"> Compare DLAA and DLSS side by side</label>
+      <span class="sub" id="compare-hint"></span></p>
   </fieldset>
   <div class="actions">
     <button class="primary" id="quick">Test and optimize (10 to 20 min)</button>
@@ -366,6 +369,10 @@ function showGoals(sc) {
   $("cockpit-line").classList.toggle("hidden", !(s && s.cockpit_ok));
   $("cockpit-box").checked = !!(s && s.cockpit);
   $("cockpit-hint").textContent = s && s.cockpit ? "The recommendations take the view from the pilot's seat into account." : "";
+  const cmp = sc.compare;
+  $("compare-line").classList.toggle("hidden", !(cmp && cmp.ok));
+  $("compare-box").checked = !!(cmp && cmp.on);
+  $("compare-hint").textContent = cmp && cmp.on ? "Adds up to three DCS runs, about three minutes each." : "";
   $("vrtest-line").classList.toggle("hidden", !sc.vr_choice);
   if (sc.vr_choice) $("vrtest-pick").value = sc.vr_tested ? "1" : "";
   $("vrtest-ask").classList.toggle("hidden", !(sc.vr_choice && sc.vr_tested));
@@ -404,6 +411,10 @@ $("cockpit-box").onchange = async () => {
   try { note((await api("/api/cockpit", { on: $("cockpit-box").checked })).message); await refresh(); }
   catch (e) { note(e.message, true); await refresh(); }
 };
+$("compare-box").onchange = async () => {
+  try { note((await api("/api/compare", { on: $("compare-box").checked })).message); await refresh(); }
+  catch (e) { note(e.message, true); await refresh(); }
+};
 $("scene-plane").onchange = sendScene;
 $("scene-map").onchange = sendScene;
 $("vrtest-pick").onchange = async () => {
@@ -423,7 +434,7 @@ $("headset-pick").onchange = async () => {
   catch (e) { note(e.message, true); }
 };
 let RUNNING = false;
-function busy(on) { RUNNING = on; ["quick", "full", "heat", "apply", "apply-top", "undo", "open-report", "profile-pick", "mode-box", "hz-pick", "vrgoal-pick", "goal-pick", "scene-plane", "scene-map", "vrtest-pick", "busy-box"].forEach(i => $(i).disabled = on);
+function busy(on) { RUNNING = on; ["quick", "full", "heat", "apply", "apply-top", "undo", "open-report", "profile-pick", "mode-box", "hz-pick", "vrgoal-pick", "goal-pick", "scene-plane", "scene-map", "vrtest-pick", "busy-box", "cockpit-box", "compare-box"].forEach(i => $(i).disabled = on);
   if (SETUP) ["quick", "full", "heat"].forEach(i => $(i).disabled = true); }
 async function poll() {
   const j = await api("/api/job");

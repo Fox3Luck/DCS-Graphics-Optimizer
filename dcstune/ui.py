@@ -48,6 +48,7 @@ class Engine:
         self.info["bench_scene"] = prefs.get_pref(self.profile, "bench_scene")
         self.info["bench_busy"] = prefs.get_pref(self.profile, "bench_busy") is True
         self.info["bench_cockpit"] = prefs.get_pref(self.profile, "bench_cockpit") is True      # #71
+        self.info["bench_compare"] = prefs.get_pref(self.profile, "bench_compare") is True
         self.info["cpu_measured"] = prefs.get_pref(self.profile, "cpu_measured")     # #67
         self.vr_in_headset = prefs.get_pref(self.profile, "vr_in_headset") is True
 
@@ -187,6 +188,28 @@ class Engine:
                     "take the cockpit view into account as well.")
         return "The cockpit scene is off. The test flies the three standard scenes from outside."
 
+    def _compare_ok(self, flat: dict) -> bool:
+        """Can this test compare DLAA and DLSS side by side? DLSS has to be usable, and the test has to
+        run on the monitor."""
+        from . import compare, sysinfo
+        return compare.offered(sysinfo.upscaling_vendor(self.info, flat),
+                               bool(flat.get("VR.enable")) and self._vr_bench())
+
+    def set_compare(self, on) -> str:
+        """Add the side-by-side of DLAA, DLSS Quality and DLSS Balanced to the test, or take it out."""
+        from . import prefs
+        on = on is True
+        if on and not self._compare_ok(self._flat()):
+            raise ValueError("The comparison needs a card that can use DLSS, and a test on the monitor.")
+        prefs.set_pref(self.profile, "bench_compare", on)
+        self._use_prefs()
+        if on:
+            return ("The test now ends with a side-by-side: DLAA, DLSS Quality and DLSS Balanced with your other "
+                    "settings unchanged, including your sharpness. The report shows the frame rate and a screenshot of the same "
+                    "moment for each. It adds up to three DCS runs, about three minutes each, and doesn't change "
+                    "the recommendation.")
+        return "The DLAA and DLSS comparison is off."
+
     def set_scene(self, map_key, aircraft) -> str:
         """The map and aircraft the test flies (#23); anything not offered goes back to the default."""
         from . import prefs, scenes
@@ -261,7 +284,14 @@ class Engine:
         folder.mkdir(parents=True, exist_ok=True)
         shots_dir = Path(self.profile["path"]) / "ScreenShots"
 
+        taken: dict = {}      # the comparison can show a screenshot the before/after pair already moved
+
         def take(stem):
+            if stem not in taken:
+                taken[stem] = move(stem)
+            return taken[stem]
+
+        def move(stem):
             for src in sorted(shots_dir.glob(stem + ".*")) if stem else []:
                 if src.suffix.lower() in IMAGE_TYPES:
                     dst = folder / src.name
@@ -281,6 +311,9 @@ class Engine:
             if row["before"] or row["after"]:
                 shots.append(row)
         report.update(dir=folder.name, shots=shots)
+        if out.get("compared"):
+            from . import compare
+            report["compared"] = compare.for_report(out["compared"], self._flat_at_test, take)
         atomic_write(folder / "report.html", R.page(report).encode("utf-8"))
         try:      # what the tool saw and measured, for the player to send back if they choose to
             from . import audit, sysinfo
@@ -307,6 +340,7 @@ class Engine:
                                    "goal_mode": st["goal_mode"] or "", "goal_fps": st["target"],
                                    "goal_choices": V.goal_choices(st["hz"])},
                 "scene": self._scene_card(),
+                "compare": {"ok": self._compare_ok(flat), "on": self.info.get("bench_compare") is True},
                 "goal": {"chosen": rate.chosen_goal(self.info), "choices": list(rate.GOAL_CHOICES),
                          "auto": rate.target_fps((self.info.get("gpu") or {}).get("refresh"))},
                 "hardware": rate.hardware_summary(self.info, flat), "overall": rate.overall(machine, fit),
@@ -412,6 +446,14 @@ class Engine:
                                # in the headset DCS cannot run faster than the headset's refresh rate
                                fps_cap=cap_used,
                                vr_hz=st["hz"] if st and st.get("hz") else None)
+            if self.info.get("bench_compare") is True:
+                from . import compare
+                if compare.offered(vendor, bool(st)):
+                    out["compared"] = compare.run(flat, vendor, out, b.measure, log)
+                    b.keep_shots.update(compare.shots(out["compared"]))
+                else:
+                    log("The DLAA and DLSS comparison is left out: it needs a card that can use DLSS, and a test "
+                        "on the monitor.")
             launches, other_vram = b.runs, b.other_vram_mb
             headset_vram = getattr(b, "headset_vram_mb", 0.0)
             pimax_closed = getattr(b, "pimax_closed", False)
@@ -801,7 +843,8 @@ class App:
                 if self.job["state"] == "running":
                     raise RuntimeError("A test is running; pick the headset after it finishes.")
             return {"message": self.engine.set_headset(body.get("name"))}
-        if method == "POST" and path in ("/api/headset-hz", "/api/goal", "/api/vr-goal", "/api/scene", "/api/vr-test", "/api/busy", "/api/cockpit"):
+        if method == "POST" and path in ("/api/headset-hz", "/api/goal", "/api/vr-goal", "/api/scene", "/api/vr-test", "/api/busy", "/api/cockpit",
+                                          "/api/compare"):
             with self.lock:
                 if self.job["state"] == "running":
                     raise RuntimeError("A test is running; change the goal after it finishes.")
@@ -813,6 +856,8 @@ class App:
                 return {"message": self.engine.set_busy(body.get("on"))}
             if path == "/api/cockpit":
                 return {"message": self.engine.set_cockpit(body.get("on"))}
+            if path == "/api/compare":
+                return {"message": self.engine.set_compare(body.get("on"))}
             if path == "/api/scene":
                 return {"message": self.engine.set_scene(body.get("map"), body.get("aircraft"))}
             if path == "/api/vr-goal":
