@@ -153,3 +153,36 @@ def test_two_screenshots_use_two_columns():
     two = "".join(report._compared({"compared": [row("a", "a.jpg"), row("b", "b.jpg")]}, lambda n: n))
     three = "".join(report._compared({"compared": [row(n, n + ".jpg") for n in "abc"]}, lambda n: n))
     assert 'class="shots"' in two and 'class="shots three"' in three
+
+
+def test_a_result_without_a_number_or_a_screenshot_is_left_out():
+    rung = compare.rungs()[0]
+    row = lambda res: {"name": "x", "yours": False, "rung": rung, "result": res}
+    none = {"avg_fps": None, "raw": {"scenes": []}}
+    assert compare.for_report([row(_res(80)), row(none)], {}, lambda s: s) is None
+    lost = {"avg_fps": 90, "p1_low_fps": 70, "raw": {"scenes": [{"name": "city"}, {"name": "clouds", "shot": "gone"}]}}
+    out = compare.for_report([row(_res(80)), row(lost)], {}, lambda s: None if s == "gone" else s)
+    assert out[1]["avg_fps"] == 90 and out[1]["shots"] == {}
+
+
+def test_not_in_a_headset_even_when_switched_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("DCSTUNE_VR_BENCH", "1")
+    eng = T._engine(tmp_path, monkeypatch)
+    assert eng.scorecard()["compare"]["ok"] is False
+    with pytest.raises(ValueError, match="monitor"):
+        eng.set_compare(True)
+    eng.info["bench_compare"] = True
+    assert not eng.optimize(False, lambda m: None).get("compared")
+
+
+def test_the_windows_request_reaches_the_engine():
+    from dcstune import ui
+
+    class E:
+        def set_compare(self, on):
+            return f"got {on}"
+    app = ui.App(lambda: E())
+    assert app.handle("POST", "/api/compare", {"on": True}) == {"message": "got True"}
+    app.job["state"] = "running"
+    with pytest.raises(RuntimeError, match="running"):
+        app.handle("POST", "/api/compare", {"on": True})

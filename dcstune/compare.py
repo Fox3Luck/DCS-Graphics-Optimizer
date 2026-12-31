@@ -70,8 +70,9 @@ def for_report(rows: list[dict], current: dict, take) -> list[dict] | None:
     for r in rows:
         res = r["result"]
         row = {"name": r["name"], "yours": r["yours"], "render": _render(r["rung"], current, None)}
-        if res:
-            row.update(avg_fps=res.get("avg_fps"), p1_low_fps=res.get("p1_low_fps"),
-                       shots={s.get("name"): take(s.get("shot")) for s in (res.get("raw") or res).get("scenes", [])})
+        if res and res.get("avg_fps"):
+            files = {s.get("name"): take(s["shot"]) for s in (res.get("raw") or res).get("scenes", []) if s.get("shot")}
+            row.update(avg_fps=res["avg_fps"], p1_low_fps=res.get("p1_low_fps"),
+                       shots={scene: f for scene, f in files.items() if f})
         out.append(row)
     return out if sum("avg_fps" in r for r in out) >= 2 else None
