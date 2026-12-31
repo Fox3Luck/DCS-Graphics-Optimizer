@@ -341,7 +341,8 @@ def recover(options_path, keep_player_edits: bool = False) -> str | bool:
 
     Normally the original options.lua is put back ("restored"). With keep_player_edits, if anything else in
     the file has changed since then, the current file stays and only the test's own values are taken out of
-    it; the file as it was found is kept as an Undo backup ("kept"). When the saved original is gone or the journal cannot be
+    it; the file as it was found is kept as an Undo backup ("kept"). A current file that is cut
+    short is saved aside and the original put back ("damaged"). When the saved original is gone or the journal cannot be
     trusted, nothing is changed and the journal is set aside ("missing" / "suspect"). False: nothing to
     recover. It never raises for a bad journal, so the program always opens (1.0 review)."""
     path = Path(options_path)
@@ -386,6 +387,7 @@ def _restore(path: Path, journal: Path, info: dict, keep_player_edits: bool) -> 
         cleaned = _without_test_values(current, data, info.get("tried", {}))
         if cleaned is None:
             _keep_copy(path, current, "options.lua.dcstune-damaged-")      # not an Undo step, but never lost
+            outcome = "damaged"
         elif not _same_settings(cleaned, data):
             # The file changed since the test in some other way: keep it, with only the test's values taken
             # out. Both files are saved first: this one as the Undo step, the older one for the record (#58).

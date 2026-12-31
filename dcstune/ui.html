@@ -314,6 +314,7 @@ async function refresh() {
   $("undo").classList.toggle("hidden", !sc.can_undo);
   if (sc.recovered === "kept") note("An earlier test was interrupted, and your DCS settings have changed since then. Your current settings were kept; only values left over from the test were taken out. Undo last change brings the settings file back exactly as it was.");
   else if (sc.recovered === "missing" || sc.recovered === "suspect") note("An earlier test was interrupted, and the optimizer's own copy of your settings from before it is missing or damaged, so it changed nothing. If your DCS settings look wrong, press Undo last change to go back to an earlier backup.");
+  else if (sc.recovered === "damaged") note("An earlier test was interrupted, and your DCS settings file was damaged. Your settings from before that test have been put back, so please check them in DCS. A copy of the damaged file is in the same folder.");
   else if (sc.recovered) note("An earlier test was interrupted. Your original settings have been restored.");
   if (sc.vr_test_build)
     $("subtitle").textContent = "VR test build. With VR on in your DCS profile, the test runs in your headset.";

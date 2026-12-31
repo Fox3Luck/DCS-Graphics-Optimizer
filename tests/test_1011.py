@@ -60,7 +60,7 @@ def test_a_damaged_current_file_is_saved_and_the_original_comes_back(tmp_path):
         d.mkdir()
         p = _open_record(d, {"graphics.shadows": 1})
         p.write_text(cut)
-        assert O.recover(p, keep_player_edits=True) == "restored"
+        assert O.recover(p, keep_player_edits=True) == "damaged"
         assert p.read_text() == OLD and _copies(d, "damaged") == [cut] and not O.list_backups(p)
 
 
